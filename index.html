@@ -3,57 +3,47 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
-<title>Томограф · Pinpoint v6 (Marching Cubes)</title>
+<title>Томограф · v6</title>
 <style>
-  :root { --bar:#0d0d14; }
-  * { box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent; }
-  html,body { height:100%; overflow:hidden; background:#05050a; color:#ddd;
-    font:13px/1.2 -apple-system, Roboto, sans-serif; user-select:none; }
-  #app { display:flex; flex-direction:column; height:100vh; height:100dvh; }
-  #topbar,#bottombar { background:var(--bar); flex:0 0 auto; display:flex;
-    align-items:center; padding:6px 8px; gap:6px; }
-  #topbar { justify-content:space-around; font-size:12px; border-bottom:1px solid #222; flex-wrap:wrap; }
-  #topbar > span { flex:1 0 auto; text-align:center; white-space:nowrap; overflow:hidden; }
-  #topbar #lbl-debug { flex:0 0 100%; font-size:10px; color:#888; font-family:ui-monospace,monospace;
-    margin-top:2px; text-align:center; }
-  #content { flex:1 1 auto; position:relative; overflow:hidden; }
-  #view2d,#view3d { position:absolute; inset:0; width:100%; height:100%; display:block; touch-action:none; }
-  #view2d { background:#000; display:none; }
-  #bottombar { border-top:1px solid #222; justify-content:space-between; flex-wrap:wrap; }
-  #bottombar button { flex:1; min-width:55px; padding:10px 3px; font-size:10px; line-height:1.1;
-    background:#1a1a24; color:#ddd; border:1px solid #333; border-radius:6px;
-    cursor:pointer; font-weight:600; }
-  #bottombar button:active { background:#2a2a3a; }
-  #bottombar #btn-stop { background:#b02020; border-color:#d04040; }
-  #bottombar #btn-zero { background:#25701f; border-color:#3a9032; }
-  #bottombar #btn-settings { background:#333; }
-  #bottombar #btn-src { background:#0d4a6a; border-color:#1a6a9a; }
-  #hint { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
-    background:rgba(0,0,0,.85); padding:14px 20px; border-radius:8px; text-align:center;
-    font-size:14px; color:#8cf; display:none; z-index:50; pointer-events:none; }
-  #hint.show { display:block; }
-
-  #modal { display:none; position:fixed; inset:0; background:rgba(0,0,0,.85);
-    z-index:100; overflow-y:auto; padding:16px; }
-  #modal.open { display:block; }
-  #modal .sheet { max-width:520px; margin:0 auto; background:#14141c; border-radius:10px; padding:16px; }
-  #modal h2 { font-size:16px; margin-bottom:12px; color:#eee; }
-  #modal .row { display:flex; align-items:center; gap:8px; margin:6px 0; font-size:12px; }
-  #modal .row label { flex:0 0 50%; }
-  #modal .row input[type=range] { flex:1; }
-  #modal .row .val { flex:0 0 45px; text-align:right; font-variant-numeric:tabular-nums; }
-  #modal .row input[type=checkbox] { flex:0 0 auto; transform:scale(1.3); }
-  #modal .btn-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin:10px 0; }
-  #modal .btn-grid button,#modal .full { padding:10px; background:#1f1f2d; color:#ddd;
-    border:1px solid #333; border-radius:6px; font-size:12px; cursor:pointer; }
-  #modal .full { width:100%; margin:6px 0; }
-  #modal .full.red { background:#5a2020; border-color:#833; }
-  #modal .ranges { font-family:ui-monospace,monospace; font-size:11px; color:#999;
-    white-space:pre-line; margin:10px 0; }
-  #toast { position:fixed; left:50%; bottom:90px; transform:translateX(-50%);
-    background:rgba(30,30,40,.95); color:#fff; padding:12px 18px; border-radius:8px;
-    font-size:13px; max-width:90vw; text-align:center; z-index:200;
-    box-shadow:0 4px 20px rgba(0,0,0,.5); display:none; pointer-events:none; }
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%;overflow:hidden;background:#05050a;color:#ddd;font:13px/1.2 sans-serif;user-select:none}
+  #app{display:flex;flex-direction:column;height:100dvh}
+  #topbar,#bottombar{background:#0d0d14;flex:0 0 auto;display:flex;align-items:center;padding:6px 8px;gap:6px;flex-wrap:wrap}
+  #topbar{justify-content:space-around;font-size:12px;border-bottom:1px solid #222}
+  #topbar>span{flex:1 0 auto;text-align:center;white-space:nowrap;overflow:hidden}
+  #lbl-debug{flex:0 0 100%;font-size:10px;color:#888;font-family:monospace;margin-top:2px;text-align:center}
+  #content{flex:1;position:relative;overflow:hidden}
+  #view2d,#view3d{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+  #view2d{background:#000;display:none}
+  #bottombar{border-top:1px solid #222;justify-content:space-between}
+  #bottombar button{flex:1;min-width:48px;padding:10px 2px;font-size:10px;background:#1a1a24;color:#ddd;
+    border:1px solid #333;border-radius:6px;font-weight:600;cursor:pointer}
+  #bottombar button:active{background:#2a2a3a}
+  #btn-stop{background:#b02020!important;border-color:#d04040!important}
+  #btn-zero{background:#25701f!important;border-color:#3a9032!important}
+  #btn-iso{background:#6a4a0d!important;border-color:#9a7a1a!important}
+  #hint{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:rgba(0,0,0,.85);
+    padding:14px 20px;border-radius:8px;text-align:center;font-size:14px;color:#8cf;display:none;z-index:50;pointer-events:none;white-space:pre-line}
+  #hint.show{display:block}
+  #modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:100;overflow-y:auto;padding:16px}
+  #modal.open{display:block}
+  #modal .sheet{max-width:520px;margin:0 auto;background:#14141c;border-radius:10px;padding:16px}
+  #modal h2{font-size:16px;margin-bottom:12px;color:#eee}
+  #modal h3{font-size:12px;color:#8cf;margin:14px 0 6px;text-transform:uppercase;letter-spacing:1px}
+  #modal .row{display:flex;align-items:center;gap:8px;margin:6px 0;font-size:12px}
+  #modal .row label{flex:0 0 50%}
+  #modal .row input[type=range]{flex:1}
+  #modal .row .val{flex:0 0 45px;text-align:right;font-variant-numeric:tabular-nums}
+  #modal .row input[type=checkbox]{flex:0 0 auto;transform:scale(1.3)}
+  #modal .btn-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:10px 0}
+  #modal .btn-grid button,#modal .full{padding:10px;background:#1f1f2d;color:#ddd;
+    border:1px solid #333;border-radius:6px;font-size:12px;cursor:pointer}
+  #modal .full{width:100%;margin:6px 0}
+  #modal .full.red{background:#5a2020;border-color:#833}
+  #modal .ranges{font-family:monospace;font-size:11px;color:#999;white-space:pre-line;margin:10px 0}
+  #toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:rgba(30,30,40,.95);
+    color:#fff;padding:12px 18px;border-radius:8px;font-size:13px;max-width:90vw;text-align:center;z-index:200;
+    box-shadow:0 4px 20px rgba(0,0,0,.5);display:none;pointer-events:none}
 </style>
 </head>
 <body>
@@ -72,35 +62,31 @@
     <div id="hint"></div>
   </div>
   <div id="bottombar">
-    <button id="btn-src">PINPOINT</button>
+    <button id="btn-src">PIN</button>
     <button id="btn-view">3D</button>
-    <button id="btn-zero">ОБНУЛИТЬ</button>
+    <button id="btn-iso">ISO</button>
+    <button id="btn-zero">ОБНУЛ</button>
     <button id="btn-stop">СТОП</button>
-    <button id="btn-settings">НАСТР.</button>
+    <button id="btn-settings">НАСТР</button>
   </div>
 </div>
 
 <div id="modal"><div class="sheet">
   <h2>Настройки</h2>
   <div id="settings-body"></div>
-  <h3>Калибровка катушки</h3>
-  <div class="row"><label>Соотношение осей X:Y</label>
-    <input type="range" id="coil-ratio" min="0.5" max="2.0" step="0.05" value="1.0">
-    <span class="val" id="coil-ratio-val">1.00</span>
-  </div>
-  <h3>Ось штанги в телефоне</h3>
+  <h3>Ось штанги</h3>
   <div class="row"><label>MOUNT_DIR</label>
-    <select id="mount-sel" style="flex:1;padding:6px;background:#1f1f2d;color:#ddd;border:1px solid #333;border-radius:4px;"></select>
+    <select id="mount-sel" style="flex:1;padding:6px;background:#1f1f2d;color:#ddd;border:1px solid #333;border-radius:4px"></select>
   </div>
   <div class="ranges" id="ranges-lbl"></div>
   <div class="btn-grid">
-    <button data-calib="ferrous">Калибр. ЧЕРМЕТ</button>
-    <button data-calib="color">Калибр. ЦВЕТМЕТ</button>
-    <button data-calib="foil">Калибр. ФОЛЬГА</button>
+    <button data-calib="ferrous">ЧЕРМЕТ</button>
+    <button data-calib="color">ЦВЕТМЕТ</button>
+    <button data-calib="foil">ФОЛЬГА</button>
   </div>
-  <button class="full" id="btn-profile">Снять профиль цели</button>
+  <button class="full" id="btn-profile">📊 Снять профиль цели (3 сек)</button>
   <button class="full red" id="btn-def">СБРОС НА ДЕФОЛТ</button>
-  <button class="full" id="btn-export">Экспорт .json</button>
+  <button class="full" id="btn-export">💾 Экспорт .json</button>
   <button class="full" id="btn-close-modal">Закрыть</button>
 </div></div>
 
@@ -110,7 +96,7 @@
 "use strict";
 
 /* ============================================================
-   CONFIG
+   1. CONFIG
    ============================================================ */
 const DEFAULT_CFG = {
   N: 100, SCAN_SIZE: 60.0, SHAFT_CM: 40.0,
@@ -119,23 +105,24 @@ const DEFAULT_CFG = {
   INV_X: false, INV_Y: false,
   F_FERROUS: [200, 500], F_COLOR: [500, 900], F_FOIL: [900, 2000],
   MOUNT_DIR: 'up',
-  COIL_RATIO_X: 1.0, // Соотношение осей катушки (X/Y)
-  ISO_LEVEL: 0.5,    // Порог изоповерхности
+  COIL_RATIO_X: 1.0,
+  ISO_LEVEL: 0.35,
+  VOX_N: 40,  // разрешение 3D воксельной сетки для isosurface
 };
 const Cfg = JSON.parse(JSON.stringify(DEFAULT_CFG));
-(function loadCfg() {
-  try { const s = JSON.parse(localStorage.getItem('tomograf.cfg') || 'null');
-        if (s) Object.assign(Cfg, s); } catch(e){}
-})();
+try {
+  const s = JSON.parse(localStorage.getItem('tomograf.cfg') || 'null');
+  if (s) Object.assign(Cfg, s);
+} catch(e){}
 function saveCfg() { try { localStorage.setItem('tomograf.cfg', JSON.stringify(Cfg)); } catch(e){} }
 
 /* ============================================================
-   PALETTE
+   2. PALETTE
    ============================================================ */
 function makePalette() {
   const anchors = [
-    [0.00, [0.26,0.00,0.32]], [0.25, [0.22,0.32,0.54]], [0.50, [0.12,0.56,0.55]],
-    [0.75, [0.36,0.78,0.38]], [1.00, [0.99,0.90,0.14]],
+    [0.00,[0.26,0.00,0.32]],[0.25,[0.22,0.32,0.54]],[0.50,[0.12,0.56,0.55]],
+    [0.75,[0.36,0.78,0.38]],[1.00,[0.99,0.90,0.14]],
   ];
   const p = new Uint8Array(256*3);
   for (let i = 0; i < 256; i++) {
@@ -144,7 +131,7 @@ function makePalette() {
       const [t0,c0] = anchors[j], [t1,c1] = anchors[j+1];
       if (t0 <= t && t <= t1) {
         const f = (t-t0)/Math.max(1e-6, t1-t0);
-        p[i*3] = Math.round((c0[0]+f*(c1[0]-c0[0]))*255);
+        p[i*3]   = Math.round((c0[0]+f*(c1[0]-c0[0]))*255);
         p[i*3+1] = Math.round((c0[1]+f*(c1[1]-c0[1]))*255);
         p[i*3+2] = Math.round((c0[2]+f*(c1[2]-c0[2]))*255);
         break;
@@ -156,118 +143,1021 @@ function makePalette() {
 const PALETTE = makePalette();
 
 /* ============================================================
-   QUATERNION & VECTOR MATH
+   3. QUATERNION MATH
    ============================================================ */
-function eulerToQuat(aDeg, bDeg, gDeg) {
-  const a = aDeg*Math.PI/180, b = bDeg*Math.PI/180, g = gDeg*Math.PI/180;
-  const c1 = Math.cos(a/2), s1 = Math.sin(a/2);
-  const c2 = Math.cos(b/2), s2 = Math.sin(b/2);
-  const c3 = Math.cos(g/2), s3 = Math.sin(g/2);
-  return [c1*s2*c3 - s1*c2*s3, c1*c2*s3 + s1*s2*c3, c1*s2*s3 + s1*c2*c3, c1*c2*c3 - s1*s2*s3];
+function eulerToQuat(a, b, g) {
+  const A = a*Math.PI/180, B = b*Math.PI/180, G = g*Math.PI/180;
+  const c1=Math.cos(A/2), s1=Math.sin(A/2), c2=Math.cos(B/2), s2=Math.sin(B/2), c3=Math.cos(G/2), s3=Math.sin(G/2);
+  return [c1*s2*c3-s1*c2*s3, c1*c2*s3+s1*s2*c3, c1*s2*s3+s1*c2*c3, c1*c2*c3-s1*s2*s3];
 }
-function quatConj(q) { return [-q[0], -q[1], -q[2], q[3]]; }
+function quatConj(q) { return [-q[0],-q[1],-q[2],q[3]]; }
 function quatMul(a, b) {
   return [
-    a[3]*b[0] + a[0]*b[3] + a[1]*b[2] - a[2]*b[1],
-    a[3]*b[1] - a[0]*b[2] + a[1]*b[3] + a[2]*b[0],
-    a[3]*b[2] + a[0]*b[1] - a[1]*b[0] + a[2]*b[3],
-    a[3]*b[3] - a[0]*b[0] - a[1]*b[1] - a[2]*b[2],
+    a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1],
+    a[3]*b[1]-a[0]*b[2]+a[1]*b[3]+a[2]*b[0],
+    a[3]*b[2]+a[0]*b[1]-a[1]*b[0]+a[2]*b[3],
+    a[3]*b[3]-a[0]*b[0]-a[1]*b[1]-a[2]*b[2],
   ];
 }
-function quatNormalize(q) {
-  const n = Math.hypot(q[0], q[1], q[2], q[3]) || 1;
-  return [q[0]/n, q[1]/n, q[2]/n, q[3]/n];
+function quatNorm(q) {
+  const n = Math.hypot(q[0],q[1],q[2],q[3]) || 1;
+  return [q[0]/n,q[1]/n,q[2]/n,q[3]/n];
 }
-function rotateVecByQuat(v, q) {
-  const qx = q[0], qy = q[1], qz = q[2], qw = q[3];
-  const vx = v[0], vy = v[1], vz = v[2];
-  const tx = 2*(qy*vz - qz*vy), ty = 2*(qz*vx - qx*vz), tz = 2*(qx*vy - qy*vx);
-  return [
-    vx + qw*tx + qy*tz - qz*ty,
-    vy + qw*ty + qz*tx - qx*tz,
-    vz + qw*tz + qx*ty - qy*tx,
-  ];
+function rotateVec(v, q) {
+  const [qx,qy,qz,qw]=q, [vx,vy,vz]=v;
+  const tx=2*(qy*vz-qz*vy), ty=2*(qz*vx-qx*vz), tz=2*(qx*vy-qy*vx);
+  return [vx+qw*tx+qy*tz-qz*ty, vy+qw*ty+qz*tx-qx*tz, vz+qw*tz+qx*ty-qy*tx];
 }
 function wrapAngle(a) {
   while (a >  Math.PI) a -= 2*Math.PI;
   while (a < -Math.PI) a += 2*Math.PI;
   return a;
 }
-function getCoilVector() {
+function getCoilVec() {
   const L = Cfg.SHAFT_CM;
   switch (Cfg.MOUNT_DIR) {
-    case 'up': return [0, L, 0]; case 'down': return [0, -L, 0];
-    case 'right': return [L, 0, 0]; case 'left': return [-L, 0, 0];
-    case 'fwd': return [0, 0, L]; case 'back': return [0, 0, -L];
-    default: return [0, L, 0];
+    case 'up': return [0,L,0]; case 'down': return [0,-L,0];
+    case 'right': return [L,0,0]; case 'left': return [-L,0,0];
+    case 'fwd': return [0,0,L]; case 'back': return [0,0,-L];
+  }
+  return [0,L,0];
+}
+
+/* ============================================================
+   4. ENGINE — 2D heightmap + 3D voxel grid
+   ============================================================ */
+class Engine {
+  constructor() { this.reset(); }
+  reset() {
+    const N = Cfg.N;
+    this.N = N;
+    this.gridSig  = new Float32Array(N*N);
+    this.gridAvg  = new Float32Array(N*N);
+    this.gridHits = new Int32Array(N*N);
+    this.gridFreq = new Float32Array(N*N);
+    this.trail    = new Float32Array(N*N);
+    this.curGx = this.curGy = N >> 1;
+
+    const V = Cfg.VOX_N;
+    this.V = V;
+    this.voxels = new Float32Array(V*V*V);
+    this._dirty3D = true;
+  }
+  getGridCoords(cx, cy) {
+    const half = Cfg.SCAN_SIZE/2;
+    const nx = (cx + half)/Cfg.SCAN_SIZE, ny = (cy + half)/Cfg.SCAN_SIZE;
+    return [
+      Math.max(0, Math.min(this.N-1, Math.floor(nx*this.N))),
+      Math.max(0, Math.min(this.N-1, Math.floor(ny*this.N))),
+    ];
+  }
+  _trailDecay() { const t = this.trail; for (let i = 0; i < t.length; i++) t[i] *= 0.98; }
+  addSample(sig, freq, cx, cy) {
+    if (sig < Cfg.NOISE_GATE) { this._trailDecay(); return; }
+    // Компенсация овальной катушки
+    const fx = cx * Cfg.COIL_RATIO_X;
+    const [gx, gy] = this.getGridCoords(Cfg.INV_X ? -fx : fx, Cfg.INV_Y ? -cy : cy);
+    this.curGx = gx; this.curGy = gy;
+    const N = this.N;
+    this._trailDecay();
+    this.trail[gy*N+gx] = Math.max(this.trail[gy*N+gx], Math.min(1, sig*0.5));
+    // 2D накопление
+    const r2 = 2;
+    for (let dy = -r2; dy <= r2; dy++) for (let dx = -r2; dx <= r2; dx++) {
+      const nx = gx+dx, ny = gy+dy;
+      if (nx<0||nx>=N||ny<0||ny>=N) continue;
+      const w = Math.exp(-(dx*dx+dy*dy)/2); if (w < 0.1) continue;
+      const splat = sig * w;
+      const idx = ny*N+nx;
+      const n = this.gridHits[idx] + 1;
+      const newAvg = (this.gridAvg[idx]*(n-1)+splat)/n;
+      const newMax = Math.max(this.gridSig[idx], splat);
+      this.gridSig[idx]  = newMax*0.6 + newAvg*0.4;
+      this.gridAvg[idx]  = newAvg;
+      this.gridHits[idx] = n;
+      if (splat > 0.5*(newMax+1e-6) && freq > 20)
+        this.gridFreq[idx] = this.gridFreq[idx]*0.8 + freq*0.2;
+    }
+    // 3D воксели (миграция: сигнал "расплывается" по Z как гауссиан)
+    this._addVoxel(gx, gy, sig);
+    this._dirty3D = true;
+  }
+  _addVoxel(gx, gy, sig) {
+    const V = this.V;
+    const vx = Math.floor(gx / this.N * V);
+    const vy = Math.floor(gy / this.N * V);
+    const vzC = Math.floor(V/2);
+    const sigmaXY = 2.0, sigmaZ = V/3;
+    for (let z = 0; z < V; z++) {
+      const dz = z - vzC;
+      const wz = Math.exp(-(dz*dz)/(2*sigmaZ*sigmaZ));
+      if (wz < 0.05) continue;
+      for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+        const x = vx+dx, y = vy+dy;
+        if (x<0||x>=V||y<0||y>=V) continue;
+        const wxy = Math.exp(-(dx*dx+dy*dy)/(2*sigmaXY*sigmaXY));
+        if (wxy < 0.05) continue;
+        const idx = x + V*(y + V*z);
+        const v = sig * wxy * wz;
+        if (v > this.voxels[idx]) this.voxels[idx] = v;
+      }
+    }
+  }
+  process2D() {
+    const N = this.N, total = N*N, g = this.gridSig;
+    let mx = 0, mn = Infinity;
+    for (let i = 0; i < total; i++) { const v=g[i]; if (v>mx) mx=v; if (v<mn) mn=v; }
+    if (mx <= 0) return new Float32Array(total);
+    const norm = new Float32Array(total), rng = mx-mn;
+    for (let i = 0; i < total; i++) norm[i] = rng > 1e-6 ? (g[i]-mn)/rng : 0;
+    if (Cfg.BLUR > 0.05) gaussianBlur2D(norm, N, Cfg.BLUR);
+    const gam = Math.max(0.2, Cfg.GAMMA);
+    for (let i = 0; i < total; i++) norm[i] = Math.pow(Math.max(0,norm[i]), gam);
+    if (Cfg.SHARPEN > 0.05) {
+      const blur = new Float32Array(norm); gaussianBlur2D(blur, N, 1.0);
+      for (let i = 0; i < total; i++) norm[i] = Math.max(0, Math.min(1, norm[i]+Cfg.SHARPEN*(norm[i]-blur[i])));
+    }
+    return norm;
+  }
+  process3D() {
+    const V = this.V, total = V*V*V, g = this.voxels;
+    let mx = 0;
+    for (let i = 0; i < total; i++) if (g[i] > mx) mx = g[i];
+    if (mx <= 0) return;
+    const inv = 1/mx;
+    for (let i = 0; i < total; i++) g[i] *= inv;  // normalize
+  }
+  exportJSON() {
+    return { ts: Date.now(), cfg: Cfg, N: this.N,
+      signal: Array.from(this.gridSig), freq: Array.from(this.gridFreq) };
+  }
+}
+function gaussianBlur2D(arr, N, sigma) {
+  if (sigma <= 0.05) return;
+  const r = Math.max(1, Math.floor(3*sigma));
+  const k = new Float32Array(2*r+1);
+  let ks = 0;
+  for (let i=-r;i<=r;i++){const v=Math.exp(-i*i/(2*sigma*sigma));k[i+r]=v;ks+=v;}
+  for (let i=0;i<k.length;i++) k[i]/=ks;
+  const tmp = new Float32Array(N*N);
+  for (let j=0;j<N;j++) for (let i=0;i<N;i++) {
+    let s=0; for (let t=-r;t<=r;t++){const ii=Math.min(N-1,Math.max(0,i+t));s+=k[t+r]*arr[j*N+ii];}
+    tmp[j*N+i]=s;
+  }
+  for (let j=0;j<N;j++) for (let i=0;i<N;i++) {
+    let s=0; for (let t=-r;t<=r;t++){const jj=Math.min(N-1,Math.max(0,j+t));s+=k[t+r]*tmp[jj*N+i];}
+    arr[j*N+i]=s;
   }
 }
 
 /* ============================================================
-   ENGINE (3D Voxel Grid + Marching Cubes + Migration)
+   5. SURFACE NETS — изоповерхность из воксельной сетки
    ============================================================ */
-class TomographyEngine {
-  constructor() { this.N = Cfg.N; this.reset(); }
-  reset() {
-    const n = this.N*this.N*this.N; // 3D сетка!
-    this.voxels = new Float32Array(n);
-    this.gridFreq = new Float32Array(this.N*this.N); // Частота для 2D вида
-    this.trail = new Float32Array(this.N*this.N);
-    this.curGx = this.curGy = this.N >> 1;
-  }
-  // Упрощенная миграция: "схлопывание" сигнала к центру
-  addSampleXY(signal, freq, cx, cy, cz = 0) {
-    if (signal < Cfg.NOISE_GATE) return false;
-    
-    // Коррекция овальной катушки
-    const corrX = cx * Cfg.COIL_RATIO_X;
-    const corrY = cy;
-    
-    const half = Cfg.SCAN_SIZE/2;
-    const nx = (corrX + half)/Cfg.SCAN_SIZE, ny = (corrY + half)/Cfg.SCAN_SIZE;
-    const nz = (cz + half)/Cfg.SCAN_SIZE; // Z-координата (глубина)
-    
-    const gx = Math.max(0, Math.min(this.N-1, Math.floor(nx*this.N)));
-    const gy = Math.max(0, Math.min(this.N-1, Math.floor(ny*this.N)));
-    const gz = Math.max(0, Math.min(this.N-1, Math.floor(nz*this.N)));
-    
-    this.curGx = gx; this.curGy = gy;
-    
-    // Splat в 3D воксели
-    const rad = 3; // Радиус пятна
-    for (let dz = -rad; dz <= rad; dz++) 
-    for (let dy = -rad; dy <= rad; dy++) 
-    for (let dx = -rad; dx <= rad; dx++) {
-      const vx = gx+dx, vy = gy+dy, vz = gz+dz;
-      if (vx < 0 || vx >= this.N || vy < 0 || vy >= this.N || vz < 0 || vz >= this.N) continue;
-      
-      const dist2 = dx*dx + dy*dy + dz*dz;
-      const w = Math.exp(-dist2/6.0);
-      if (w < 0.1) continue;
-      
-      const idx = vx + this.N*(vy + this.N*vz);
-      const splat = signal * w;
-      
-      // Накопление (интеграция)
-      this.voxels[idx] = Math.max(this.voxels[idx] * 0.9, splat); 
-    }
-    return true;
-  }
-  // Получение 2D среза для отрисовки (вид сверху)
-  get2DSlice() {
-    const N = this.N;
-    const slice = new Float32Array(N*N);
-    // Берем максимальное значение по глубине (Z) для каждой точки (X,Y)
-    for (let y = 0; y < N; y++) {
-      for (let x = 0; x < N; x++) {
-        let maxV = 0;
-        for (let z = 0; z < N; z++) {
-          const v = this.voxels[x + N*(y + N*z)];
-          if (v > maxV) maxV = v;
+function surfaceNets(voxels, V, iso) {
+  const positions = [];
+  const cellMap = new Map();  // key: x+V*(y+V*z) -> vertIdx
+
+  // Pass 1: compute vertices at cell centers where surface crosses
+  for (let z = 0; z < V-1; z++) {
+    for (let y = 0; y < V-1; y++) {
+      for (let x = 0; x < V-1; x++) {
+        // 8 corners
+        const c = [
+          voxels[x + V*(y + V*z)],
+          voxels[(x+1) + V*(y + V*z)],
+          voxels[x + V*((y+1) + V*z)],
+          voxels[(x+1) + V*((y+1) + V*z)],
+          voxels[x + V*(y + V*(z+1))],
+          voxels[(x+1) + V*(y + V*(z+1))],
+          voxels[x + V*((y+1) + V*(z+1))],
+          voxels[(x+1) + V*((y+1) + V*(z+1))],
+        ];
+        let inside = 0;
+        for (let i = 0; i < 8; i++) if (c[i] >= iso) inside++;
+        if (inside === 0 || inside === 8) continue;
+
+        // Average edge crossing positions
+        const cpos = [[0,0,0],[1,0,0],[0,1,0],[1,1,0],[0,0,1],[1,0,1],[0,1,1],[1,1,1]];
+        const edges = [[0,1],[1,3],[3,2],[2,0],[4,5],[5,7],[7,6],[6,4],[0,4],[1,5],[2,6],[3,7]];
+        let sx = 0, sy = 0, sz = 0, cnt = 0;
+        for (const [a, b] of edges) {
+          const va = c[a], vb = c[b];
+          if ((va >= iso) !== (vb >= iso)) {
+            const t = (iso - va) / (vb - va);
+            const pa = cpos[a], pb = cpos[b];
+            sx += pa[0] + t*(pb[0]-pa[0]);
+            sy += pa[1] + t*(pb[1]-pa[1]);
+            sz += pa[2] + t*(pb[2]-pa[2]);
+            cnt++;
+          }
         }
-        slice[y*N + x] = maxV;
+        if (cnt === 0) continue;
+        const vIdx = positions.length/3;
+        positions.push(
+          (x + sx/cnt) / V - 0.5,
+          (y + sy/cnt) / V - 0.5,
+          (z + sz/cnt) / V - 0.5
+        );
+        cellMap.set(x + V*(y + V*z), vIdx);
       }
     }
-    return slice;
+  }
+
+  // Pass 2: create triangles along edges
+  const indices = [];
+  for (let z = 0; z < V-1; z++) {
+    for (let y = 0; y < V-1; y++) {
+      for (let x = 0; x < V-1; x++) {
+        const k = x + V*(y + V*z);
+        if (!cellMap.has(k)) continue;
+        const v0 = cellMap.get(k);
+
+        // X edge
+        if (x < V-2) {
+          const a = voxels[x + V*(y + V*z)];
+          const b = voxels[(x+1) + V*(y + V*z)];
+          if ((a >= iso) !== (b >= iso)) {
+            const v1 = cellMap.get(x + V*((y-1) + V*z));
+            const v2 = cellMap.get(x + V*((y-1) + V*(z-1)));
+            const v3 = cellMap.get(x + V*(y + V*(z-1)));
+            if (v1 !== undefined && v2 !== undefined && v3 !== undefined) {
+              if (a >= iso) indices.push(v0, v1, v2, v0, v2, v3);
+              else indices.push(v0, v2, v1, v0, v3, v2);
+            }
+          }
+        }
+        // Y edge
+        if (y < V-2) {
+          const a = voxels[x + V*(y + V*z)];
+          const b = voxels[x + V*((y+1) + V*z)];
+          if ((a >= iso) !== (b >= iso)) {
+            const v1 = cellMap.get((x-1) + V*(y + V*(z-1)));
+            const v2 = cellMap.get((x-1) + V*(y + V*z));
+            const v3 = cellMap.get(x + V*(y + V*(z-1)));
+            if (v1 !== undefined && v2 !== undefined && v3 !== undefined) {
+              if (a >= iso) indices.push(v0, v1, v2, v0, v2, v3);
+              else indices.push(v0, v2, v1, v0, v3, v2);
+            }
+          }
+        }
+        // Z edge
+        if (z < V-2) {
+          const a = voxels[x + V*(y + V*z)];
+          const b = voxels[x + V*(y + V*(z+1))];
+          if ((a >= iso) !== (b >= iso)) {
+            const v1 = cellMap.get((x-1) + V*((y-1) + V*z));
+            const v2 = cellMap.get((x-1) + V*(y + V*z));
+            const v3 = cellMap.get(x + V*((y-1) + V*z));
+            if (v1 !== undefined && v2 !== undefined && v3 !== undefined) {
+              if (a >= iso) indices.push(v0, v1, v2, v0, v2, v3);
+              else indices.push(v0, v2, v1, v0, v3, v2);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return { positions, indices };
+}
+
+/* ============================================================
+   6. AUDIO
+   ============================================================ */
+const audio = {
+  ctx:null, analyser:null, stream:null, freqBuf:null, timeBuf:null, running:false,
+  smoothedRms: 0, smoothedFreq: 0,
+  async start() {
+    if (this.running) return;
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation:false, noiseSuppression:false, autoGainControl:false }
+    });
+    this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = this.ctx.createMediaStreamSource(this.stream);
+    this.analyser = this.ctx.createAnalyser();
+    this.analyser.fftSize = 4096;
+    this.analyser.smoothingTimeConstant = 0;
+    src.connect(this.analyser);
+    this.freqBuf = new Float32Array(this.analyser.frequencyBinCount);
+    this.timeBuf = new Float32Array(this.analyser.fftSize);
+    this.running = true;
+  },
+  read() {
+    if (!this.running) return { rms:0, freq:0 };
+    this.analyser.getFloatFrequencyData(this.freqBuf);
+    this.analyser.getFloatTimeDomainData(this.timeBuf);
+    let sum = 0;
+    for (let i = 0; i < this.timeBuf.length; i++) sum += this.timeBuf[i]*this.timeBuf[i];
+    const rms = Math.sqrt(sum/this.timeBuf.length);
+    const binHz = this.ctx.sampleRate / this.analyser.fftSize;
+    const s = Math.ceil(150/binHz), e = Math.min(Math.floor(2000/binHz), this.freqBuf.length-1);
+    let pIdx = s, pDb = -Infinity, acc = 0, cnt = 0;
+    for (let i = s; i <= e; i++) {
+      if (this.freqBuf[i] > pDb) { pDb = this.freqBuf[i]; pIdx = i; }
+      acc += this.freqBuf[i]; cnt++;
+    }
+    const snr = pDb - acc/Math.max(1, cnt);
+    let peakF = (snr > 10 && pDb > -60) ? pIdx*binHz : 0;
+    this.smoothedRms = this.smoothedRms*0.7 + rms*0.3;
+    if (peakF > 0) this.smoothedFreq = this.smoothedFreq === 0 ? peakF : this.smoothedFreq*0.85 + peakF*0.15;
+    else this.smoothedFreq *= 0.98;
+    return { rms: this.smoothedRms, freq: this.smoothedFreq };
+  }
+};
+
+/* ============================================================
+   7. IMU
+   ============================================================ */
+const imu = {
+  hasData: false, q_cur:[0,0,0,1], q_ref:null,
+  psi_ref:0, beta_ref:0, alphaLP:0, lastAlphaUpdate:0,
+  psi:0, beta:0, thetaSwing:0, magValid:false, lastUpdate:0,
+  start() {
+    window.addEventListener('deviceorientationabsolute', (e) => this._on(e, true));
+    window.addEventListener('deviceorientation', (e) => {
+      if (performance.now() - this.lastUpdate > 1000 || e.absolute) this._on(e, !!e.absolute);
+    });
+  },
+  async requestPermission() {
+    let ok = true;
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+      try { ok = (await DeviceOrientationEvent.requestPermission()) === 'granted'; } catch(e){ ok = false; }
+    }
+    return ok;
+  },
+  _on(e, absolute) {
+    if (e.alpha === null && e.beta === null && e.gamma === null) return;
+    this.q_cur = quatNorm(eulerToQuat(e.alpha||0, e.beta||0, e.gamma||0));
+    this.hasData = true; this.magValid = absolute; this.lastUpdate = performance.now();
+  },
+  reset() {
+    if (!this.hasData) return false;
+    this.q_ref = this.q_cur.slice();
+    const v = getCoilVec();
+    this.psi_ref = Math.atan2(v[0], v[1]);
+    const rH = Math.hypot(v[0], v[1]);
+    this.beta_ref = Math.atan2(v[2], rH);
+    this.alphaLP = 0; this.lastAlphaUpdate = performance.now();
+    return true;
+  },
+  update() {
+    if (!this.q_ref || !this.hasData) return [0, 0];
+    const q_rel = quatMul(quatConj(this.q_ref), this.q_cur);
+    const vW = rotateVec(getCoilVec(), q_rel);
+    const rH = Math.hypot(vW[0], vW[1]);
+    const psi = Math.atan2(vW[0], vW[1]);
+    const beta = Math.atan2(vW[2], rH);
+    const dpsi = wrapAngle(psi - this.psi_ref);
+    const now = performance.now();
+    const dt = (now - this.lastAlphaUpdate)/1000;
+    this.lastAlphaUpdate = now;
+    if (dt > 0 && dt < 0.5) {
+      const k = 1 - Math.exp(-2*Math.PI*Cfg.BODY_HZ*dt);
+      this.alphaLP += wrapAngle(dpsi - this.alphaLP) * k;
+    }
+    const thetaSwing = wrapAngle(dpsi - this.alphaLP);
+    this.psi = psi; this.beta = beta; this.thetaSwing = thetaSwing;
+    const x = -rH * Math.sin(thetaSwing) * Cfg.YAW_SIGN;
+    let y = Cfg.SHAFT_CM * (Math.sin(beta) - Math.sin(this.beta_ref)) * Cfg.PITCH_GAIN;
+    if (Cfg.PITCH_INV) y = -y;
+    return [x, y];
+  },
+  deg(rad) { return (rad*180/Math.PI).toFixed(0); }
+};
+
+/* ============================================================
+   8. 2D VIEW
+   ============================================================ */
+const canvas2d = document.getElementById('view2d');
+const ctx2d = canvas2d.getContext('2d');
+const off2d = document.createElement('canvas');
+const off2dCtx = off2d.getContext('2d');
+let dpr = Math.max(1, window.devicePixelRatio || 1);
+
+function resize2d() {
+  const r = canvas2d.getBoundingClientRect();
+  canvas2d.width = Math.max(1, Math.round(r.width*dpr));
+  canvas2d.height = Math.max(1, Math.round(r.height*dpr));
+}
+function render2D() {
+  const N = engine.N;
+  off2d.width = N; off2d.height = N;
+  const img = off2dCtx.createImageData(N, N);
+  const d = img.data;
+  const tArr = engine.trail, fArr = engine.gridFreq;
+  for (let idx = 0; idx < N*N; idx++) {
+    const gx = idx % N, gy = (idx/N)|0;
+    const di = ((N-1-gy)*N + gx)*4;
+    const t = tArr[idx];
+    const pi = Math.min(255, Math.max(0, Math.round(t*255)));
+    let r = PALETTE[pi*3], g = PALETTE[pi*3+1], b = PALETTE[pi*3+2];
+    const f = fArr[idx];
+    if (t > 0.1) {
+      if (f >= Cfg.F_FERROUS[0] && f <= Cfg.F_FERROUS[1]) { r=r*0.4+60*0.6; g=g*0.4+100*0.6; b=b*0.4+255*0.6; }
+      else if (f >= Cfg.F_COLOR[0] && f <= Cfg.F_COLOR[1]) { r=r*0.4+60*0.6; g=g*0.4+255*0.6; b=b*0.4+80*0.6; }
+      else if (f >= Cfg.F_FOIL[0] && f <= Cfg.F_FOIL[1]) { r=r*0.4+255*0.6; g=g*0.4+90*0.6; b=b*0.4+60*0.6; }
+    }
+    d[di] = r; d[di+1] = g; d[di+2] = b; d[di+3] = Math.min(255, Math.round(t*255));
+  }
+  if (engine.curGx >= 0 && engine.curGx < N && engine.curGy >= 0 && engine.curGy < N) {
+    const di = ((N-1-engine.curGy)*N + engine.curGx)*4;
+    d[di]=d[di+1]=d[di+2]=d[di+3]=255;
+  }
+  off2dCtx.putImageData(img, 0, 0);
+  ctx2d.setTransform(dpr,0,0,dpr,0,0);
+  const W = canvas2d.width/dpr, H = canvas2d.height/dpr;
+  ctx2d.clearRect(0,0,W,H);
+  const side = Math.min(W,H);
+  ctx2d.imageSmoothingEnabled = true;
+  ctx2d.drawImage(off2d, (W-side)/2, (H-side)/2, side, side);
+}
+
+/* ============================================================
+   9. 3D VIEW
+   ============================================================ */
+const canvas3d = document.getElementById('view3d');
+const gl = canvas3d.getContext('webgl', { antialias:true, alpha:true, premultipliedAlpha:false });
+if (!gl) { document.getElementById('hint').textContent = 'WebGL недоступен!'; document.getElementById('hint').classList.add('show'); }
+
+let glProg, glAPos, glAColor, glUTex, glUseTex;
+let glVbo, glIbo, glTex;
+const view3d = { rotX:-60, rotY:30, zoom:1.0, baseXY:null, uv:null, tris:null };
+let renderMode = 'heightmap';  // 'heightmap' | 'iso'
+
+function initGL() {
+  if (!gl) return;
+  const vs = `attribute vec2 aPos; attribute vec4 aColor;
+    varying vec4 vColor; varying vec2 vUV;
+    void main(){ gl_Position = vec4(aPos, 0.0, 1.0); vColor = aColor; vUV = aColor.xy; }`;
+  const fs = `precision mediump float;
+    varying vec4 vColor; varying vec2 vUV;
+    uniform sampler2D uTex; uniform float uUseTex;
+    void main(){
+      if (uUseTex > 0.5) {
+        vec4 t = texture2D(uTex, vUV);
+        gl_FragColor = vec4(t.rgb, t.a * vColor.a);
+      } else {
+        gl_FragColor = vColor;
+      }
+    }`;
+  function compile(type, src) {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s));
+    return s;
+  }
+  glProg = gl.createProgram();
+  gl.attachShader(glProg, compile(gl.VERTEX_SHADER, vs));
+  gl.attachShader(glProg, compile(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(glProg);
+  gl.useProgram(glProg);
+  glAPos = gl.getAttribLocation(glProg, 'aPos');
+  glAColor = gl.getAttribLocation(glProg, 'aColor');
+  glUTex = gl.getUniformLocation(glProg, 'uTex');
+  glUseTex = gl.getUniformLocation(glProg, 'uUseTex');
+  glVbo = gl.createBuffer(); glIbo = gl.createBuffer();
+  glTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, glTex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.clearColor(0,0,0,0);
+  gl.disable(gl.CULL_FACE);
+
+  const N = Cfg.N, cell = Cfg.SCAN_SIZE/Math.max(1, N-1), half = Cfg.SCAN_SIZE/2;
+  view3d.baseXY = new Float32Array(N*N*2);
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const k = j*N+i;
+    view3d.baseXY[k*2] = i*cell - half;
+    view3d.baseXY[k*2+1] = j*cell - half;
+  }
+  view3d.uv = new Float32Array(N*N*2);
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const k = j*N+i;
+    view3d.uv[k*2] = i/(N-1);
+    view3d.uv[k*2+1] = j/(N-1);
+  }
+  const tris = [];
+  for (let j = 0; j < N-1; j++) for (let i = 0; i < N-1; i++) {
+    const v00=j*N+i, v10=j*N+(i+1), v01=(j+1)*N+i, v11=(j+1)*N+(i+1);
+    tris.push(v00,v10,v11, v00,v11,v01);
+  }
+  view3d.tris = new Uint16Array(tris);
+}
+
+let bufVerts = null, bufIndices = null;
+function rebuildHeightmap(norm) {
+  const N = Cfg.N;
+  const cH = canvas3d.height/dpr, cW = canvas3d.width/dpr;
+  const halfW = cW/2, halfH = cH/2;
+  const scale = (Math.min(cW, cH) / Cfg.SCAN_SIZE) * 0.8 * view3d.zoom;
+  const zscale = Cfg.SCAN_SIZE * 0.4;
+  const z = new Float32Array(N*N);
+  for (let k = 0; k < N*N; k++) z[k] = norm[k] * zscale;
+  const rx = view3d.rotX*Math.PI/180, ry = view3d.rotY*Math.PI/180;
+  const cx = Math.cos(rx), sx = Math.sin(rx), cy = Math.cos(ry), sy = Math.sin(ry);
+  const bx = view3d.baseXY;
+  const px = new Float32Array(N*N), py = new Float32Array(N*N), pz = new Float32Array(N*N);
+  const camDist = 150;
+  for (let k = 0; k < N*N; k++) {
+    const x = bx[k*2], y = bx[k*2+1], zk = z[k];
+    const x1 = x*cy + zk*sy, z1 = -x*sy + zk*cy;
+    const y2 = y*cx - z1*sx, z2 = y*sx + z1*cx;
+    const persp = camDist / Math.max(camDist - z2, 10);
+    px[k] = x1*scale*persp; py[k] = y2*scale*persp; pz[k] = z2;
+  }
+  // 6 floats per vertex: x, y, u, v, 0, 1
+  if (!bufVerts || bufVerts.length !== N*N*6) bufVerts = new Float32Array(N*N*6);
+  const uv = view3d.uv;
+  for (let k = 0; k < N*N; k++) {
+    bufVerts[k*6]   = px[k]/halfW;
+    bufVerts[k*6+1] = py[k]/halfH;
+    bufVerts[k*6+2] = uv[k*2];
+    bufVerts[k*6+3] = uv[k*2+1];
+    bufVerts[k*6+4] = 0;
+    bufVerts[k*6+5] = 1;
+  }
+  const triCount = (N-1)*(N-1)*2;
+  const order = new Uint32Array(triCount), depths = new Float32Array(triCount);
+  const tris = view3d.tris;
+  for (let t = 0; t < triCount; t++) {
+    const a=tris[t*3], b=tris[t*3+1], c=tris[t*3+2];
+    depths[t] = (pz[a]+pz[b]+pz[c])/3; order[t] = t;
+  }
+  const arr = Array.from(order).sort((i,j) => depths[i]-depths[j]);
+  if (!bufIndices || bufIndices.length !== triCount*3) bufIndices = new Uint16Array(triCount*3);
+  for (let t = 0; t < triCount; t++) {
+    const ti = arr[t]*3;
+    bufIndices[t*3] = tris[ti]; bufIndices[t*3+1] = tris[ti+1]; bufIndices[t*3+2] = tris[ti+2];
+  }
+  // texture
+  const texData = new Uint8Array(N*N*4);
+  for (let k = 0; k < N*N; k++) {
+    const pi = Math.min(255, Math.max(0, Math.round(norm[k]*255)));
+    texData[k*4]   = PALETTE[pi*3];
+    texData[k*4+1] = PALETTE[pi*3+1];
+    texData[k*4+2] = PALETTE[pi*3+2];
+    texData[k*4+3] = norm[k] > 0.05 ? 255 : 0;
+  }
+  gl.bindTexture(gl.TEXTURE_2D, glTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, N, N, 0, gl.RGBA, gl.UNSIGNED_BYTE, texData);
+}
+
+let isoVerts = null, isoIndices = null;
+function rebuildIso() {
+  const V = engine.V;
+  const iso = Cfg.ISO_LEVEL;
+  const { positions, indices } = surfaceNets(engine.voxels, V, iso);
+  if (positions.length === 0 || indices.length === 0) {
+    isoVerts = null; isoIndices = null;
+    return;
+  }
+  const cH = canvas3d.height/dpr, cW = canvas3d.width/dpr;
+  const halfW = cW/2, halfH = cH/2;
+  const scale = Math.min(cW, cH) * 0.8 * view3d.zoom;
+  const rx = view3d.rotX*Math.PI/180, ry = view3d.rotY*Math.PI/180;
+  const cx = Math.cos(rx), sx = Math.sin(rx), cy = Math.cos(ry), sy = Math.sin(ry);
+  const nV = positions.length/3;
+  const px = new Float32Array(nV), py = new Float32Array(nV), pz = new Float32Array(nV);
+  const camDist = 2.5;
+  for (let k = 0; k < nV; k++) {
+    const x = positions[k*3], y = positions[k*3+1], z = positions[k*3+2];
+    const x1 = x*cy + z*sy, z1 = -x*sy + z*cy;
+    const y2 = y*cx - z1*sx, z2 = y*sx + z1*cx;
+    const persp = camDist / Math.max(camDist - z2, 0.3);
+    px[k] = x1*scale*persp; py[k] = y2*scale*persp; pz[k] = z2;
+  }
+  // Vertex format: x, y, r, g, b, a
+  isoVerts = new Float32Array(nV*6);
+  // Compute per-vertex color from amplitude at position + lambert-ish
+  for (let k = 0; k < nV; k++) {
+    // nearest voxel amp for color
+    const vx = Math.min(V-1, Math.max(0, Math.floor((positions[k*3]+0.5)*V)));
+    const vy = Math.min(V-1, Math.max(0, Math.floor((positions[k*3+1]+0.5)*V)));
+    const vz = Math.min(V-1, Math.max(0, Math.floor((positions[k*3+2]+0.5)*V)));
+    const amp = engine.voxels[vx + V*(vy + V*vz)];
+    const pi = Math.min(255, Math.max(0, Math.round(amp*255)));
+    isoVerts[k*6]   = px[k]/halfW;
+    isoVerts[k*6+1] = py[k]/halfH;
+    isoVerts[k*6+2] = PALETTE[pi*3]/255;
+    isoVerts[k*6+3] = PALETTE[pi*3+1]/255;
+    isoVerts[k*6+4] = PALETTE[pi*3+2]/255;
+    isoVerts[k*6+5] = 1.0;
+  }
+  // Sort triangles by depth
+  const triCount = indices.length/3;
+  const order = new Uint32Array(triCount), depths = new Float32Array(triCount);
+  for (let t = 0; t < triCount; t++) {
+    const a=indices[t*3], b=indices[t*3+1], c=indices[t*3+2];
+    depths[t] = (pz[a]+pz[b]+pz[c])/3; order[t] = t;
+  }
+  const arr = Array.from(order).sort((i,j) => depths[i]-depths[j]);
+  isoIndices = new Uint16Array(triCount*3);
+  for (let t = 0; t < triCount; t++) {
+    const ti = arr[t]*3;
+    isoIndices[t*3] = indices[ti]; isoIndices[t*3+1] = indices[ti+1]; isoIndices[t*3+2] = indices[ti+2];
   }
 }
+
+let isoNeedsRebuild = true;
+function draw3D() {
+  if (!gl) return;
+  gl.viewport(0, 0, canvas3d.width, canvas3d.height);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.useProgram(glProg);
+
+  if (renderMode === 'iso') {
+    if (isoNeedsRebuild) {
+      engine.process3D();
+      rebuildIso();
+      isoNeedsRebuild = false;
+    }
+    if (isoVerts && isoIndices && isoIndices.length) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, glVbo);
+      gl.bufferData(gl.ARRAY_BUFFER, isoVerts, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(glAPos);
+      gl.vertexAttribPointer(glAPos, 2, gl.FLOAT, false, 24, 0);
+      gl.enableVertexAttribArray(glAColor);
+      gl.vertexAttribPointer(glAColor, 4, gl.FLOAT, false, 24, 8);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, glIbo);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, isoIndices, gl.DYNAMIC_DRAW);
+      gl.uniform1f(glUseTex, 0.0);
+      gl.drawElements(gl.TRIANGLES, isoIndices.length, gl.UNSIGNED_SHORT, 0);
+    }
+  } else {
+    // heightmap
+    const norm = engine.process2D();
+    rebuildHeightmap(norm);
+    gl.bindBuffer(gl.ARRAY_BUFFER, glVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, bufVerts, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(glAPos);
+    gl.vertexAttribPointer(glAPos, 2, gl.FLOAT, false, 24, 0);
+    gl.enableVertexAttribArray(glAColor);
+    gl.vertexAttribPointer(glAColor, 4, gl.FLOAT, false, 24, 8);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, glIbo);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, bufIndices, gl.DYNAMIC_DRAW);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, glTex);
+    gl.uniform1i(glUTex, 0);
+    gl.uniform1f(glUseTex, 1.0);
+    if (bufIndices && bufIndices.length)
+      gl.drawElements(gl.TRIANGLES, bufIndices.length, gl.UNSIGNED_SHORT, 0);
+  }
+}
+
+function resize3d() {
+  const r = canvas3d.getBoundingClientRect();
+  canvas3d.width = Math.max(1, Math.round(r.width*dpr));
+  canvas3d.height = Math.max(1, Math.round(r.height*dpr));
+  isoNeedsRebuild = true;
+}
+window.addEventListener('resize', () => { resize2d(); resize3d(); });
+
+/* --- Touch controls (rotate + pinch zoom) --- */
+(function bind3dControls() {
+  let isDragging = false, lastX = 0, lastY = 0, lastDist = 0;
+  canvas3d.addEventListener('mousedown', (e) => { isDragging = true; lastX = e.clientX; lastY = e.clientY; });
+  window.addEventListener('mousemove', (e) => {
+    if (!isDragging) return;
+    view3d.rotY += (e.clientX - lastX) * 0.6;
+    view3d.rotX -= (e.clientY - lastY) * 0.6;
+    view3d.rotX = Math.max(-89, Math.min(89, view3d.rotX));
+    lastX = e.clientX; lastY = e.clientY;
+    isoNeedsRebuild = true;
+  });
+  window.addEventListener('mouseup', () => { isDragging = false; });
+
+  canvas3d.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 1) {
+      isDragging = true;
+      lastX = e.touches[0].clientX; lastY = e.touches[0].clientY;
+    } else if (e.touches.length === 2) {
+      isDragging = false;
+      lastDist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX,
+                            e.touches[0].clientY - e.touches[1].clientY);
+    }
+  }, { passive: false });
+  canvas3d.addEventListener('touchmove', (e) => {
+    if (e.touches.length === 1 && isDragging) {
+      view3d.rotY += (e.touches[0].clientX - lastX) * 0.6;
+      view3d.rotX -= (e.touches[0].clientY - lastY) * 0.6;
+      view3d.rotX = Math.max(-89, Math.min(89, view3d.rotX));
+      lastX = e.touches[0].clientX; lastY = e.touches[0].clientY;
+      isoNeedsRebuild = true;
+      e.preventDefault();
+    } else if (e.touches.length === 2) {
+      const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX,
+                           e.touches[0].clientY - e.touches[1].clientY);
+      if (lastDist > 0) view3d.zoom *= (d/lastDist);
+      view3d.zoom = Math.max(0.2, Math.min(10, view3d.zoom));
+      lastDist = d;
+      isoNeedsRebuild = true;
+      e.preventDefault();
+    }
+  }, { passive: false });
+  canvas3d.addEventListener('touchend', (e) => {
+    if (e.touches.length === 0) isDragging = false;
+    if (e.touches.length < 2) lastDist = 0;
+  });
+  canvas3d.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    view3d.zoom *= e.deltaY < 0 ? 1.15 : 0.87;
+    view3d.zoom = Math.max(0.2, Math.min(10, view3d.zoom));
+    isoNeedsRebuild = true;
+  }, { passive: false });
+})();
+
+/* ============================================================
+   10. STATE + UI
+   ============================================================ */
+const engine = new Engine();
+const state = {
+  view: '3d', source: 'pinpoint', scanState: 'idle', calib: null,
+  sim: { x:0, y:0, sig:0, freq:0, active:true },
+  isAndroid: /Android/i.test(navigator.userAgent),
+};
+const UI = {
+  freq: document.getElementById('lbl-freq'),
+  sig: document.getElementById('lbl-sig'),
+  yaw: document.getElementById('lbl-yaw'),
+  pitch: document.getElementById('lbl-pitch'),
+  state: document.getElementById('lbl-state'),
+  debug: document.getElementById('lbl-debug'),
+  hint: document.getElementById('hint'),
+  srcBtn: document.getElementById('btn-src'),
+  viewBtn: document.getElementById('btn-view'),
+  isoBtn: document.getElementById('btn-iso'),
+  zero: document.getElementById('btn-zero'),
+  stop: document.getElementById('btn-stop'),
+  settings: document.getElementById('btn-settings'),
+  modal: document.getElementById('modal'),
+  toast: document.getElementById('toast'),
+};
+function toast(msg, ms=3000) {
+  UI.toast.textContent = msg;
+  UI.toast.style.display = 'block';
+  clearTimeout(UI.toast._t);
+  UI.toast._t = setTimeout(() => UI.toast.style.display = 'none', ms);
+}
+function showHint(msg, ms=4000) {
+  UI.hint.textContent = msg;
+  UI.hint.classList.add('show');
+  clearTimeout(UI.hint._t);
+  UI.hint._t = setTimeout(() => UI.hint.classList.remove('show'), ms);
+}
+
+UI.srcBtn.onclick = () => {
+  state.source = state.source === 'pinpoint' ? 'sim' : 'pinpoint';
+  UI.srcBtn.textContent = state.source === 'pinpoint' ? 'PIN' : 'SIM';
+};
+UI.viewBtn.onclick = () => {
+  state.view = state.view === '3d' ? '2d' : '3d';
+  UI.viewBtn.textContent = state.view === '3d' ? '3D' : '2D';
+  canvas2d.style.display = state.view === '2d' ? 'block' : 'none';
+  canvas3d.style.display = state.view === '3d' ? 'block' : 'none';
+};
+UI.isoBtn.onclick = () => {
+  if (state.view === '2d') { state.view = '3d'; UI.viewBtn.textContent = '3D'; canvas2d.style.display = 'none'; canvas3d.style.display = 'block'; }
+  renderMode = renderMode === 'iso' ? 'heightmap' : 'iso';
+  UI.isoBtn.style.opacity = renderMode === 'iso' ? '1' : '0.6';
+  isoNeedsRebuild = true;
+  toast(renderMode === 'iso' ? 'Изоповерхность' : 'Heightmap');
+};
+UI.isoBtn.style.opacity = '0.6';
+UI.stop.onclick = () => {
+  if (state.scanState === 'recording') {
+    state.scanState = 'frozen'; UI.stop.textContent = 'ПРОДОЛЖ.'; UI.stop.style.background = '#333';
+  } else if (state.scanState === 'frozen') {
+    state.scanState = 'recording'; UI.stop.textContent = 'СТОП'; UI.stop.style.background = '';
+  }
+};
+UI.zero.onclick = () => {
+  const ok = imu.reset();
+  engine.reset(); state.scanState = 'idle';
+  UI.stop.textContent = 'СТОП'; UI.stop.style.background = '';
+  isoNeedsRebuild = true;
+  if (!ok) toast('Датчики ещё не получают данные.', 3000);
+  else showHint('Обнулено. Взмахи = X, наклоны вверх/вниз = Y.', 4000);
+};
+window.addEventListener('mousemove', (e) => {
+  if (state.source !== 'sim') return;
+  const w = window.innerWidth, h = window.innerHeight;
+  state.sim.x = (e.clientX/w - 0.5) * Cfg.SCAN_SIZE;
+  state.sim.y = (0.5 - e.clientY/h) * Cfg.SCAN_SIZE;
+  const d = Math.hypot(state.sim.x, state.sim.y);
+  state.sim.sig = Math.max(0, Math.exp(-(d*d)/(2*10*10))*8 + 0.1*randn());
+  state.sim.freq = Math.max(50, 400 + 600*Math.exp(-(d*d)/(2*15*15)) + 2*randn());
+});
+function randn() { return Math.sqrt(-2*Math.log(Math.random()))*Math.cos(2*Math.PI*Math.random()); }
+
+function startCalib(kind) { state.calib = { kind, tEnd: performance.now()+2500, freqs: [] }; }
+function finishCalibIfNeeded(now, freq) {
+  if (!state.calib) return;
+  if (freq > 20) state.calib.freqs.push(freq);
+  if (now < state.calib.tEnd) return;
+  const arr = state.calib.freqs.slice().sort((a, b) => a-b);
+  if (arr.length >= 5) {
+    const lo = arr[Math.floor(arr.length*0.1)], hi = arr[Math.floor(arr.length*0.9)];
+    const [l, h] = [lo, hi > lo ? hi : lo+30];
+    if (state.calib.kind === 'ferrous') Cfg.F_FERROUS = [l, h];
+    else if (state.calib.kind === 'color') Cfg.F_COLOR = [l, h];
+    else Cfg.F_FOIL = [l, h];
+    toast(`Калибр ${state.calib.kind}: ${l.toFixed(0)}–${h.toFixed(0)} Hz`);
+    saveCfg(); refreshRanges();
+  } else toast('Мало сигнала');
+  state.calib = null;
+}
+
+/* --- Профиль цели --- */
+let profileState = null;
+function startProfile() {
+  profileState = { samples: [], tEnd: performance.now() + 3000 };
+  toast('Водите над целью 3 сек...', 3500);
+}
+function finishProfile(now) {
+  if (!profileState) return;
+  profileState.samples.push({ freq: audio.smoothedFreq, rms: audio.smoothedRms });
+  if (now < profileState.tEnd) return;
+  const freqs = profileState.samples.map(s => s.freq).filter(f => f > 20);
+  const rmss = profileState.samples.map(s => s.rms);
+  if (freqs.length > 10) {
+    freqs.sort((a,b) => a-b);
+    rmss.sort((a,b) => a-b);
+    const med = freqs[Math.floor(freqs.length/2)];
+    const p10 = freqs[Math.floor(freqs.length*0.1)];
+    const p90 = freqs[Math.floor(freqs.length*0.9)];
+    const rmsMax = rmss[Math.floor(rmss.length*0.9)];
+    toast(`Профиль: freq ${p10.toFixed(0)}–${p90.toFixed(0)} Hz (med ${med.toFixed(0)}), peak RMS ${rmsMax.toFixed(3)}`, 6000);
+    // Используем для классификации: сужаем диапазон чермета если сигнал чистый
+    if (p90 - p10 < 300) {
+      Cfg.F_FERROUS = [p10, p90];
+      saveCfg(); refreshRanges();
+    }
+  } else {
+    toast('Профиль: мало данных', 3000);
+  }
+  profileState = null;
+}
+
+let lastAudio = { rms:0, freq:0 };
+let frameCount = 0;
+function tick() {
+  const now = performance.now();
+  if (audio.running) lastAudio = audio.read();
+
+  let sig, freq, coilX = 0, coilY = 0;
+  if (state.source === 'pinpoint') {
+    sig = lastAudio.rms; freq = lastAudio.freq;
+    [coilX, coilY] = imu.update();
+  } else {
+    sig = state.sim.sig; freq = state.sim.freq;
+    coilX = state.sim.x; coilY = state.sim.y;
+  }
+
+  finishCalibIfNeeded(now, freq);
+  finishProfile(now);
+
+  if (state.scanState === 'idle' && sig >= Cfg.NOISE_GATE) {
+    state.scanState = 'recording'; UI.stop.textContent = 'СТОП'; UI.stop.style.background = '';
+  }
+  if (state.scanState === 'recording') {
+    engine.addSample(sig, freq, coilX, coilY);
+  } else if (state.scanState !== 'frozen') {
+    engine._trailDecay();
+  }
+
+  UI.sig.textContent = Math.min(100, sig * (state.source === 'pinpoint' ? 500 : 20)).toFixed(0) + ' %';
+  UI.freq.textContent = freq.toFixed(0) + ' Hz';
+  UI.yaw.textContent = 'ψ' + imu.deg(imu.psi) + '°';
+  UI.pitch.textContent = 'β' + imu.deg(imu.beta) + '°';
+  UI.state.textContent = { idle:'ЖДУ', recording:'ЗАПИСЬ', frozen:'СТОП' }[state.scanState] || state.scanState;
+
+  if ((frameCount++ & 3) === 0) {
+    if (state.source === 'pinpoint') {
+      if (!imu.hasData) UI.debug.textContent = 'НЕТ ДАТЧИКОВ';
+      else if (!imu.q_ref) UI.debug.textContent = 'Готово. ОБНУЛИТЬ.';
+      else UI.debug.textContent = `${imu.magValid?'MAG':'GYR'} θ=${imu.deg(imu.thetaSwing)}° X=${coilX.toFixed(1)} Y=${coilY.toFixed(1)} | ${renderMode}`;
+    } else {
+      UI.debug.textContent = `SIM X=${coilX.toFixed(1)} Y=${coilY.toFixed(1)} | ${renderMode}`;
+    }
+  }
+
+  if (state.view === '2d') render2D();
+  else draw3D();
+
+  requestAnimationFrame(tick);
+}
+
+/* ============================================================
+   11. SETTINGS
+   ============================================================ */
+const SETTINGS_SPEC = [
+  { key:'SHAFT_CM',    label:'Длина штанги (см)',   min:20, max:100, step:1,    fmt:v=>v.toFixed(0) },
+  { key:'SCAN_SIZE',   label:'Размер сетки (см)',   min:40, max:150, step:5,    fmt:v=>v.toFixed(0) },
+  { key:'PITCH_GAIN',  label:'Pitch → Y усилитель', min:0.5,max:5,   step:0.1,  fmt:v=>v.toFixed(1) },
+  { key:'COIL_RATIO_X',label:'Катушка X:Y',         min:0.5,max:2,   step:0.05, fmt:v=>v.toFixed(2) },
+  { key:'ISO_LEVEL',   label:'ISO порог',           min:0.1,max:0.9, step:0.05, fmt:v=>v.toFixed(2) },
+  { key:'BODY_HZ',     label:'ФНЧ обхода (Hz)',     min:0.1,max:1,   step:0.05, fmt:v=>v.toFixed(2) },
+  { key:'NOISE_GATE',  label:'Noise Gate',          min:0,  max:20,  step:0.1,  fmt:v=>v.toFixed(2) },
+  { key:'GAIN',        label:'Gain',                min:0.1,max:5,   step:0.05, fmt:v=>v.toFixed(2) },
+  { key:'GAMMA',       label:'Gamma',               min:0.5,max:3,   step:0.05, fmt:v=>v.toFixed(2) },
+  { key:'SHARPEN',     label:'Unsharp',             min:0,  max:3,   step:0.05, fmt:v=>v.toFixed(2) },
+  { key:'BLUR',        label:'Smooth (Gauss)',      min:0,  max:3,   step:0.05, fmt:v=>v.toFixed(2) },
+];
+const CHECKBOX_SPEC = [
+  { key:'INV_X',     label:'Инверсия X' },
+  { key:'INV_Y',     label:'Инверсия Y' },
+  { key:'PITCH_INV', label:'Pitch вверх = Y−' },
+];
+const MOUNT_SPEC = [
+  { key:'up',label:'Верх' },{ key:'down',label:'Низ' },
+  { key:'left',label:'Лево' },{ key:'right',label:'Право' },
+  { key:'fwd',label:'Из экрана' },{ key:'back',label:'В экран' },
+];
+function buildSettingsUI() {
+  const root = document.getElementById('settings-body');
+  root.innerHTML = '';
+  SETTINGS_SPEC.forEach(spec => {
+    const row = document.createElement('div'); row.className = 'row';
+    const lab = document.createElement('label'); lab.textContent = spec.label;
+    const inp = document.createElement('input');
+    inp.type = 'range'; inp.min = spec.min; inp.max = spec.max; inp.step = spec.step;
+    inp.value = Cfg[spec.key];
+    const val = document.createElement('span'); val.className = 'val';
+    val.textContent = spec.fmt(Cfg[spec.key]);
+    inp.oninput = () => {
+      Cfg[spec.key] = parseFloat(inp.value);
+      val.textContent = spec.fmt(Cfg[spec.key]);
+      if (spec.key === 'ISO_LEVEL') isoNeedsRebuild = true;
+    };
+    row.append(lab, inp, val); root.appendChild(row);
+  });
+  CHECKBOX_SPEC.forEach(spec => {
+    const row = document.createElement('div'); row.className = 'row';
+    const lab = document.createElement('label'); lab.textContent = spec.label;
+    const inp = document.createElement('input'); inp.type = 'checkbox'; inp.checked = !!Cfg[spec.key];
+    inp.onchange = () => { Cfg[spec.key] = inp.checked; };
+    row.append(lab, inp); root.appendChild(row);
+  });
+  const sel = document.getElementById('mount-sel');
+  sel.innerHTML = '';
+  MOUNT_SPEC.forEach(m => {
+    const o = document.createElement('option');
+    o.value = m.key; o.textContent = m.label;
+    if (Cfg.MOUNT_DIR === m.key) o.selected = true;
+    sel.appendChild(o);
+  });
+  sel.onchange = () => { Cfg.MOUNT_DIR = sel.value; imu.reset(); isoNeedsRebuild = true; };
+  refreshRanges();
+}
+function refreshRanges() {
+  document.getElementById('ranges-lbl').textContent =
+    `Чермет:  ${Cfg.F_FERROUS[0].toFixed(0)}-${Cfg.F_FERROUS[1].toFixed(0)} Hz\n` +
+    `Цветмет: ${Cfg.F_COLOR[0].toFixed(0)}-${Cfg.F_COLOR[1].toFixed(0)} Hz\n` +
+    `Фольга:  ${Cfg.F_FOIL[0].toFixed(0)}-${Cfg.F_FOIL[1].toFixed(0)} Hz`;
+}
+UI.settings.onclick = () => { buildSettingsUI(); UI.modal.classList.add('open'); };
+document.getElementById('btn-close-modal').onclick = () => { saveCfg(); UI.modal.classList.remove('open'); };
+UI.modal.querySelectorAll('[data-calib]').forEach(b => { b.onclick = () => startCalib(b.dataset.calib); });
+document.getElementById('btn-profile').onclick = () => { startProfile(); };
+document.getElementById('btn-def').onclick = () => {
+  Object.assign(Cfg, JSON.parse(JSON.stringify(DEFAULT_CFG)));
+  saveCfg(); toast('Сброшено'); buildSettingsUI(); isoNeedsRebuild = true;
+};
+document.getElementById('btn-export').onclick = () => {
+  const blob = new Blob([JSON.stringify(engine.exportJSON())], { type:'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `tomogram_${Date.now()}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  toast('Экспортировано');
+};
+
+/* ============================================================
+   12. BOOT
+   ============================================================ */
+async function boot() {
+  resize2d(); resize3d(); initGL();
+  const ok = await imu.requestPermission();
+  if (ok) { imu.start(); toast('Датчики активны.', 3000); }
+  else { toast('Нет разрешения на датчики — SIM.', 4000); state.source='sim'; UI.srcBtn.textContent='SIM'; }
+  try { await audio.start(); } catch(e) { toast('Микрофон недоступен.', 4000); }
+  showHint(
+    'v6 · ИНСТРУКЦИЯ:\n' +
+    '1) ОБНУЛ над целью\n' +
+    '2) Взмахи = X, наклоны = Y\n' +
+    '3) Кнопка ISO → 3D изоповерхность\n' +
+    '4) НАСТР → профиль цели\n' +
+    '5) Pinch = зум, drag = вращение',
+    11000
+  );
+  requestAnimationFrame(tick);
+}
+boot();
+window.addEventListener('orientationchange', () => { setTimeout(() => { resize2d(); resize3d(); }, 300); });
+</script>
+</body>
+</html>
