@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
-<title>Томограф</title>
+<title>Томограф · Pinpoint</title>
 <style>
   :root { --bar:#0d0d14; }
   * { box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent; }
@@ -19,7 +19,6 @@
   #content { flex:1 1 auto; position:relative; overflow:hidden; }
   #view2d,#view3d { position:absolute; inset:0; width:100%; height:100%; display:block; touch-action:none; }
   #view2d { background:#000; display:none; }
-  #view3d { background:transparent; }
   #bottombar { border-top:1px solid #222; justify-content:space-between; flex-wrap:wrap; }
   #bottombar button { flex:1; min-width:55px; padding:10px 3px; font-size:10px; line-height:1.1;
     background:#1a1a24; color:#ddd; border:1px solid #333; border-radius:6px;
@@ -28,7 +27,11 @@
   #bottombar #btn-stop { background:#b02020; border-color:#d04040; }
   #bottombar #btn-zero { background:#25701f; border-color:#3a9032; }
   #bottombar #btn-settings { background:#333; }
-  #bottombar #btn-ar { background:#0d5a8a; border-color:#1a7fb8; display:none; }
+  #bottombar #btn-src { background:#0d4a6a; border-color:#1a6a9a; }
+  #hint { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+    background:rgba(0,0,0,.85); padding:14px 20px; border-radius:8px; text-align:center;
+    font-size:14px; color:#8cf; display:none; z-index:50; pointer-events:none; }
+  #hint.show { display:block; }
 
   #modal { display:none; position:fixed; inset:0; background:rgba(0,0,0,.85);
     z-index:100; overflow-y:auto; padding:16px; }
@@ -42,10 +45,6 @@
   #modal .row .val { flex:0 0 50px; text-align:right; font-variant-numeric:tabular-nums; }
   #modal .row input[type=checkbox] { flex:0 0 auto; transform:scale(1.3); }
   #modal .btn-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin:10px 0; }
-  #modal .mount-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin:6px 0; }
-  #modal .mount-grid button { padding:10px; background:#1f1f2d; color:#ddd;
-    border:1px solid #333; border-radius:6px; font-size:11px; cursor:pointer; }
-  #modal .mount-grid button.active { background:#2d5a2d; border-color:#4a8a4a; color:#fff; }
   #modal .btn-grid button,#modal .full { padding:10px; background:#1f1f2d; color:#ddd;
     border:1px solid #333; border-radius:6px; font-size:12px; cursor:pointer; }
   #modal .full { width:100%; margin:6px 0; }
@@ -56,22 +55,6 @@
     background:rgba(30,30,40,.95); color:#fff; padding:12px 18px; border-radius:8px;
     font-size:13px; max-width:90vw; text-align:center; z-index:200;
     box-shadow:0 4px 20px rgba(0,0,0,.5); display:none; pointer-events:none; }
-
-  /* AR HUD — минимальный оверлей, только он виден в AR-сессии */
-  #ar-hud { display:none; position:fixed; inset:0; z-index:150; pointer-events:none;
-    font-family:-apple-system, Roboto, sans-serif; color:#fff; }
-  #ar-hud.active { display:block; }
-  #ar-hud .panel { position:absolute; top:12px; left:12px; background:rgba(0,0,0,.75);
-    padding:12px 14px; border-radius:8px; font-size:14px; line-height:1.6;
-    pointer-events:auto; min-width:180px; }
-  #ar-hud .panel b { color:#8cf; }
-  #ar-hud .btns { position:absolute; bottom:20px; left:0; right:0;
-    display:flex; justify-content:center; gap:10px; pointer-events:auto; }
-  #ar-hud .btns button { padding:14px 18px; font-size:14px; font-weight:600;
-    border-radius:10px; border:none; color:#fff; cursor:pointer; }
-  #ar-hud .btns .zero { background:#25701f; }
-  #ar-hud .btns .stop { background:#b02020; }
-  #ar-hud .btns .exit { background:#333; }
 </style>
 </head>
 <body>
@@ -79,21 +62,21 @@
   <div id="topbar">
     <span id="lbl-freq">0 Hz</span>
     <span id="lbl-sig">0 %</span>
-    <span id="lbl-yaw">0°</span>
-    <span id="lbl-compass">—</span>
-    <span id="lbl-state">ЖДУ СИГНАЛ</span>
+    <span id="lbl-alpha">0°</span>
+    <span id="lbl-theta">0°</span>
+    <span id="lbl-state">ЖДУ</span>
     <span id="lbl-debug">—</span>
   </div>
   <div id="content">
     <canvas id="view2d"></canvas>
     <canvas id="view3d"></canvas>
+    <div id="hint"></div>
   </div>
   <div id="bottombar">
-    <button id="btn-mode">2D</button>
-    <button id="btn-stop">СТОП</button>
-    <button id="btn-reset">СБРОС</button>
+    <button id="btn-src">PINPOINT</button>
+    <button id="btn-view">3D</button>
     <button id="btn-zero">ОБНУЛИТЬ</button>
-    <button id="btn-ar">AR РЕЖИМ</button>
+    <button id="btn-stop">СТОП</button>
     <button id="btn-settings">НАСТР.</button>
   </div>
 </div>
@@ -101,20 +84,6 @@
 <div id="modal"><div class="sheet">
   <h2>Настройки</h2>
   <div id="settings-body"></div>
-
-  <h3>Ось катушки в телефоне</h3>
-  <div class="mount-grid" id="mount-grid">
-    <button data-mount="up">Верх телефона</button>
-    <button data-mount="down">Низ телефона</button>
-    <button data-mount="left">Левый край</button>
-    <button data-mount="right">Правый край</button>
-    <button data-mount="fwd">Из экрана</button>
-    <button data-mount="back">В экран</button>
-  </div>
-  <div style="font-size:11px;color:#888;margin:6px 0;">
-    Куда от телефона идёт штанга к катушке. Для режима AR не используется.
-  </div>
-
   <div class="ranges" id="ranges-lbl"></div>
   <div class="btn-grid">
     <button data-calib="ferrous">Калибр. ЧЕРМЕТ</button>
@@ -122,25 +91,10 @@
     <button data-calib="foil">Калибр. ФОЛЬГА</button>
   </div>
   <button class="full" id="btn-3d-reset">Сбросить 3D-вид</button>
-  <button class="full red" id="btn-def">СБРОС НАСТРОЕК НА ДЕФОЛТ</button>
+  <button class="full red" id="btn-def">СБРОС НА ДЕФОЛТ</button>
   <button class="full" id="btn-export">Экспорт .json</button>
   <button class="full" id="btn-close-modal">Закрыть</button>
 </div></div>
-
-<!-- Минимальный AR HUD: рендерится поверх AR-сессии через dom-overlay -->
-<div id="ar-hud">
-  <div class="panel">
-    <div>Позиция: <b id="ar-pos">0.0, 0.0 см</b></div>
-    <div>Сигнал: <b id="ar-sig">0 %</b></div>
-    <div>Частота: <b id="ar-freq">0 Hz</b></div>
-    <div>Статус: <b id="ar-state">—</b></div>
-  </div>
-  <div class="btns">
-    <button class="zero" id="ar-zero">ОБНУЛИТЬ</button>
-    <button class="stop" id="ar-stop">СТОП</button>
-    <button class="exit" id="ar-exit">ВЫЙТИ</button>
-  </div>
-</div>
 
 <div id="toast"></div>
 
@@ -151,11 +105,16 @@
    CONFIG
    ============================================================ */
 const DEFAULT_CFG = {
-  N: 48, SCAN_SIZE: 50.0, SHAFT_CM: 40.0, AUTO_SCALE: true,
-  HISTORY_MS: 300.0, LATENCY_MS: 40.0, NOISE_GATE: 0.01, GAIN: 1.0,
-  GAMMA: 1.7, SHARPEN: 1.0, BLUR: 1.0, INV_X: false, INV_Y: false,
+  N: 64,
+  SCAN_SIZE: 40.0,        // см, размер сетки пинпоинтинга (±20 см)
+  SHAFT_CM: 40.0,         // длина штанги от плеча до катушки
+  BODY_HZ: 0.40,          // частота среза ФНЧ для отделения обхода от взмаха
+  GYRO_SIGN: 1,           // +1 или -1 — инверсия направления обхода
+  LATENCY_MS: 40.0,
+  NOISE_GATE: 0.01, GAIN: 1.0,
+  GAMMA: 1.7, SHARPEN: 1.0, BLUR: 1.0,
+  INV_X: false, INV_Y: false,
   F_FERROUS: [200, 500], F_COLOR: [500, 900], F_FOIL: [900, 2000],
-  MOUNT_DIR: 'up',
 };
 const Cfg = JSON.parse(JSON.stringify(DEFAULT_CFG));
 (function loadCfg() {
@@ -191,60 +150,7 @@ function makePalette() {
 const PALETTE = makePalette();
 
 /* ============================================================
-   QUATERNION MATH
-   ============================================================ */
-function eulerToQuat(alphaDeg, betaDeg, gammaDeg) {
-  const a = alphaDeg*Math.PI/180, b = betaDeg*Math.PI/180, g = gammaDeg*Math.PI/180;
-  const c1 = Math.cos(a/2), s1 = Math.sin(a/2);
-  const c2 = Math.cos(b/2), s2 = Math.sin(b/2);
-  const c3 = Math.cos(g/2), s3 = Math.sin(g/2);
-  return [
-    c1*s2*c3 - s1*c2*s3,
-    c1*c2*s3 + s1*s2*c3,
-    c1*s2*s3 + s1*c2*c3,
-    c1*c2*c3 - s1*s2*s3,
-  ];
-}
-function quatConj(q) { return [-q[0], -q[1], -q[2], q[3]]; }
-function quatMul(a, b) {
-  return [
-    a[3]*b[0] + a[0]*b[3] + a[1]*b[2] - a[2]*b[1],
-    a[3]*b[1] - a[0]*b[2] + a[1]*b[3] + a[2]*b[0],
-    a[3]*b[2] + a[0]*b[1] - a[1]*b[0] + a[2]*b[3],
-    a[3]*b[3] - a[0]*b[0] - a[1]*b[1] - a[2]*b[2],
-  ];
-}
-function quatNormalize(q) {
-  const n = Math.hypot(q[0], q[1], q[2], q[3]) || 1;
-  return [q[0]/n, q[1]/n, q[2]/n, q[3]/n];
-}
-function rotateVecByQuat(v, q) {
-  const qx = q[0], qy = q[1], qz = q[2], qw = q[3];
-  const vx = v[0], vy = v[1], vz = v[2];
-  const tx = 2*(qy*vz - qz*vy);
-  const ty = 2*(qz*vx - qx*vz);
-  const tz = 2*(qx*vy - qy*vx);
-  return [
-    vx + qw*tx + qy*tz - qz*ty,
-    vy + qw*ty + qz*tx - qx*tz,
-    vz + qw*tz + qx*ty - qy*tx,
-  ];
-}
-function getCoilVector() {
-  const L = Cfg.SHAFT_CM;
-  switch (Cfg.MOUNT_DIR) {
-    case 'up':    return [0,  L,  0];
-    case 'down':  return [0, -L,  0];
-    case 'right': return [ L, 0,  0];
-    case 'left':  return [-L, 0,  0];
-    case 'fwd':   return [0,  0,  L];
-    case 'back':  return [0,  0, -L];
-    default:      return [0,  L,  0];
-  }
-}
-
-/* ============================================================
-   ENGINE
+   ENGINE (не меняем)
    ============================================================ */
 class TomographyEngine {
   constructor() { this.N = Cfg.N; this.reset(); }
@@ -258,8 +164,8 @@ class TomographyEngine {
     this.curGx = this.curGy = this.N >> 1;
   }
   getGridCoords(cx, cy) {
-    const half = Cfg.AUTO_SCALE ? Cfg.SHAFT_CM*1.1 : Cfg.SCAN_SIZE/2;
-    const nx = (cx + half)/(2*half), ny = (cy + half)/(2*half);
+    const half = Cfg.SCAN_SIZE/2;
+    const nx = (cx + half)/Cfg.SCAN_SIZE, ny = (cy + half)/Cfg.SCAN_SIZE;
     return [
       Math.max(0, Math.min(this.N-1, Math.floor(nx*this.N))),
       Math.max(0, Math.min(this.N-1, Math.floor(ny*this.N))),
@@ -360,11 +266,6 @@ const audio = {
     this.timeBuf = new Float32Array(this.analyser.fftSize);
     this.running = true;
   },
-  stop() {
-    this.running = false;
-    if (this.stream) this.stream.getTracks().forEach(t => t.stop());
-    if (this.ctx) this.ctx.close();
-  },
   read() {
     if (!this.running) return { rms:0, freq:0 };
     this.analyser.getFloatFrequencyData(this.freqBuf);
@@ -379,219 +280,140 @@ const audio = {
       if (this.freqBuf[i] > pDb) { pDb = this.freqBuf[i]; pIdx = i; }
       acc += this.freqBuf[i]; cnt++;
     }
-    const floor = acc / Math.max(1, cnt);
-    const snr = pDb - floor;
+    const snr = pDb - acc/Math.max(1, cnt);
     const peakF = (snr > 10 && pDb > -60) ? pIdx*binHz : 0;
     return { rms, freq: peakF };
   }
 };
 
 /* ============================================================
-   ORIENTATION — кватернион, референс, гравитация
+   ★ PINPOINT IMU — СЕРДЦЕ РЕШЕНИЯ ★
+   ------------------------------------------------------------
+   Гироскоп + акселерометр → α (медленный обход) + θ (быстрый взмах)
+   Без магнитометра (нет помех от катушки).
+   Без камеры. Без GPS. Без внешних маяков.
    ============================================================ */
-const orientation = {
-  supported: typeof DeviceOrientationEvent !== 'undefined',
+const pinpoint = {
+  enabled: false,
   hasData: false,
-  curQuat: [0,0,0,1],
-  refQuat: null,
-  refGravity: null,
-  rawBeta: 0, rawGamma: 0, rawAlpha: 0,
-  lastEvent: 0,
+  alpha: 0,          // рад, интеграл медленной части ψ (обход вокруг цели)
+  theta: 0,          // рад, быстрая часть ψ (взмах)
+  psi: 0,            // рад, общий интеграл yaw (α + θ)
+  gyroBias: 0,       // рад/с, авто-оценка смещения нуля
+  calibSamples: [],
+  calibT: 0,
+  calibrated: false,
+
+  gravityLP: [0, 0, 0],   // ФНЧ гравитации в device-фрейме
+  lastT: 0,
+
+  lastCoil: [0, 0],
+
+  start() {
+    window.addEventListener('devicemotion', (e) => this._onMotion(e));
+    this.enabled = true;
+  },
 
   async requestPermission() {
-    if (!this.supported) return false;
-    if (typeof DeviceOrientationEvent.requestPermission === 'function') {
-      try { return (await DeviceOrientationEvent.requestPermission()) === 'granted'; }
+    if (typeof DeviceMotionEvent !== 'undefined' &&
+        typeof DeviceMotionEvent.requestPermission === 'function') {
+      try { return (await DeviceMotionEvent.requestPermission()) === 'granted'; }
       catch (e) { return false; }
     }
     return true;
   },
 
-  start() {
-    window.addEventListener('deviceorientation', (e) => {
-      if (e.alpha === null && e.beta === null && e.gamma === null) return;
-      this.hasData = true;
-      this.rawAlpha = e.alpha || 0;
-      this.rawBeta  = e.beta  || 0;
-      this.rawGamma = e.gamma || 0;
-      this.curQuat = quatNormalize(eulerToQuat(this.rawAlpha, this.rawBeta, this.rawGamma));
-      this.lastEvent = performance.now();
-      if (!this.refQuat) this.setReference();
-    });
-  },
+  _onMotion(e) {
+    const rr = e.rotationRate, ag = e.accelerationIncludingGravity;
+    if (!rr || !ag || (rr.alpha === null && rr.beta === null)) return;
 
-  setReference() {
-    this.refQuat = this.curQuat.slice();
-    const g = rotateVecByQuat([0,0,-1], quatConj(this.refQuat));
-    const n = Math.hypot(g[0], g[1], g[2]) || 1;
-    this.refGravity = [g[0]/n, g[1]/n, g[2]/n];
-  },
+    const now = performance.now();
+    const dt = this.lastT ? (now - this.lastT) / 1000 : 0;
+    this.lastT = now;
+    if (dt <= 0 || dt > 0.5) return;
 
-  getCoilDisplacement() {
-    if (!this.refQuat || !this.hasData) return [0, 0];
-    const v = getCoilVector();
-    const relQuat = quatMul(quatConj(this.refQuat), this.curQuat);
-    const P = rotateVecByQuat(v, relQuat);
-    let d = [P[0] - v[0], P[1] - v[1], P[2] - v[2]];
-    const g = this.refGravity;
-    const dot = d[0]*g[0] + d[1]*g[1] + d[2]*g[2];
-    d = [d[0] - dot*g[0], d[1] - dot*g[1], d[2] - dot*g[2]];
-    return [d[0], d[1]];
-  },
+    // 1) Сглаженная гравитация (ФНЧ) — даёт направление "вниз" в системе телефона
+    const kg = 0.15;
+    this.gravityLP[0] += (ag.x - this.gravityLP[0]) * kg;
+    this.gravityLP[1] += (ag.y - this.gravityLP[1]) * kg;
+    this.gravityLP[2] += (ag.z - this.gravityLP[2]) * kg;
+    const gm = Math.hypot(...this.gravityLP);
+    if (gm < 1 || gm > 20) return;
+    const upx = -this.gravityLP[0] / gm;
+    const upy = -this.gravityLP[1] / gm;
+    const upz = -this.gravityLP[2] / gm;
 
-  resetAll() {
-    this.refQuat = this.hasData ? this.curQuat.slice() : null;
-    if (this.refQuat) {
-      const g = rotateVecByQuat([0,0,-1], quatConj(this.refQuat));
-      const n = Math.hypot(g[0], g[1], g[2]) || 1;
-      this.refGravity = [g[0]/n, g[1]/n, g[2]/n];
+    // 2) Угловая скорость в device-фрейме (rad/s)
+    //    rotationRate.beta → вокруг X, gamma → вокруг Y, alpha → вокруг Z
+    const wx = (rr.beta  || 0) * Math.PI/180;
+    const wy = (rr.gamma || 0) * Math.PI/180;
+    const wz = (rr.alpha || 0) * Math.PI/180;
+
+    // 3) Yaw rate = проекция ω на мировую вертикаль
+    let yawRate = (wx*upx + wy*upy + wz*upz) * Cfg.GYRO_SIGN;
+
+    // 4) Авто-калибровка смещения нуля (первые 1.5 с)
+    if (!this.calibrated) {
+      this.calibSamples.push(yawRate);
+      this.calibT += dt;
+      if (this.calibT >= 1.5 && this.calibSamples.length > 10) {
+        const sorted = this.calibSamples.slice().sort((a,b)=>a-b);
+        this.gyroBias = sorted[Math.floor(sorted.length/2)];  // медиана
+        this.calibrated = true;
+        this.calibSamples = [];
+      }
+      return;
     }
+    yawRate -= this.gyroBias;
+
+    // 5) Интегрируем ψ
+    this.psi += yawRate * dt;
+
+    // 6) ФНЧ для α (медленный обход вокруг цели)
+    const k = 1 - Math.exp(-2 * Math.PI * Cfg.BODY_HZ * dt);
+    this.alpha += (this.psi - this.alpha) * k;
+    this.theta = this.psi - this.alpha;
+
+    this.hasData = true;
   },
+
+  // Координаты катушки в САНТИМЕТРАХ, относительно центра цели (0,0).
+  // Точная тригонометрия: пользователь на расстоянии L от цели, штанга L.
+  getCoilXY() {
+    if (!this.hasData) return [0, 0];
+    const L = Cfg.SHAFT_CM;
+    const a = this.alpha, th = this.theta;
+    const x = L * (Math.cos(a) - Math.cos(a + th));
+    const y = L * (Math.sin(a) - Math.sin(a + th));
+    this.lastCoil = [x, y];
+    return [x, y];
+  },
+
+  reset() {
+    this.psi = 0;
+    this.alpha = 0;
+    this.theta = 0;
+    this.lastT = 0;
+    this.calibrated = false;
+    this.calibSamples = [];
+    this.calibT = 0;
+  },
+
+  deg(n) { return (n * 180 / Math.PI).toFixed(0); },
 };
 
 /* ============================================================
-   COMPASS — deviceorientationabsolute + iOS webkitCompassHeading
+   COMPASS (информационно, для позиционирования НЕ используется)
    ============================================================ */
 const compass = {
-  hasData: false,
-  heading: 0,   // 0 = север, 90 = восток
+  hasData: false, heading: 0,
   start() {
-    const handler = (e) => {
-      if (typeof e.webkitCompassHeading === 'number') {
-        this.heading = e.webkitCompassHeading;
-        this.hasData = true;
-      } else if (typeof e.alpha === 'number') {
-        // Android: alpha = 0..360 (по часовой от севера, если событие absolute)
+    window.addEventListener('deviceorientationabsolute', (e) => {
+      if (typeof e.alpha === 'number') {
         this.heading = (360 - e.alpha) % 360;
         this.hasData = true;
       }
-    };
-    window.addEventListener('deviceorientationabsolute', handler);
-    // Fallback для Android, где absolute флаг идёт в обычном deviceorientation
-    window.addEventListener('deviceorientation', (e) => {
-      if (e.absolute === true || typeof e.webkitCompassHeading === 'number') handler(e);
     });
-  },
-};
-
-/* ============================================================
-   POSITIONING — главный модуль
-   Приоритет: WebXR (реальная позиция) → quat (только наклон)
-   ============================================================ */
-const positioning = {
-  mode: 'quat',   // 'xr' | 'quat'
-  xr: {
-    supported: false,
-    session: null,
-    refSpace: null,
-    viewerSpace: null,
-    lastPos: [0, 0, 0],       // метры, WebXR (X right, Y up, -Z forward)
-    lastQuat: [0, 0, 0, 1],
-    originPos: [0, 0, 0],
-    originQuat: [0, 0, 0, 1],
-    originSet: false,
-    hasPose: false,
-    lastPosTime: 0,
-  },
-  lastDisplacement: [0, 0],
-
-  async init() {
-    if (navigator.xr) {
-      try {
-        this.xr.supported = await navigator.xr.isSessionSupported('immersive-ar');
-      } catch (e) { this.xr.supported = false; }
-    }
-    return this.xr.supported;
-  },
-
-  async enterXR() {
-    if (!navigator.xr) throw new Error('WebXR не поддерживается браузером');
-    if (!this.xr.supported) throw new Error('immersive-ar не поддерживается');
-
-    const session = await navigator.xr.requestSession('immersive-ar', {
-      requiredFeatures: ['local'],
-      optionalFeatures: ['dom-overlay'],
-      domOverlay: { root: document.getElementById('ar-hud') },
-    });
-    this.xr.session = session;
-    this.xr.refSpace    = await session.requestReferenceSpace('local');
-    this.xr.viewerSpace = await session.requestReferenceSpace('viewer');
-    this.xr.originSet = false;
-    this.xr.hasPose = false;
-
-    session.addEventListener('end', () => this._onXREnd());
-    session.addEventListener('select', () => {});
-
-    session.requestAnimationFrame((t, f) => this._xrLoop(f));
-    this.mode = 'xr';
-    return session;
-  },
-
-  async exitXR() {
-    if (this.xr.session) {
-      try { await this.xr.session.end(); } catch (e) {}
-    }
-  },
-
-  _onXREnd() {
-    this.xr.session = null;
-    this.mode = 'quat';
-    // НЕ сбрасываем originPos — оставляем для последующего отображения
-    if (window._onAREnded) window._onAREnded();
-  },
-
-  _xrLoop(frame) {
-    const session = this.xr.session;
-    if (!session) return;
-    const pose = frame.getViewerPose(this.xr.refSpace);
-    if (pose) {
-      const p = pose.transform.position, o = pose.transform.orientation;
-      this.xr.lastPos = [p.x, p.y, p.z];
-      this.xr.lastQuat = [o.x, o.y, o.z, o.w];
-      this.xr.lastPosTime = performance.now();
-      this.xr.hasPose = true;
-      if (!this.xr.originSet) {
-        this.xr.originPos = this.xr.lastPos.slice();
-        this.xr.originQuat = this.xr.lastQuat.slice();
-        this.xr.originSet = true;
-      }
-    }
-    // Обрабатываем основной цикл в XR-RAF (обычный RAF приостановлен в AR)
-    if (window._tickLogic) window._tickLogic();
-    session.requestAnimationFrame((t, f) => this._xrLoop(f));
-  },
-
-  resetOrigin() {
-    if (this.mode === 'xr' && this.xr.hasPose) {
-      this.xr.originPos = this.xr.lastPos.slice();
-      this.xr.originQuat = this.xr.lastQuat.slice();
-      this.xr.originSet = true;
-    }
-    orientation.resetAll();
-  },
-
-  // Главный метод: возвращает [dx, dy] в САНТИМЕТРАХ
-  getDisplacement() {
-    if (this.mode === 'xr' && this.xr.hasPose) {
-      // Позиция в системе WebXR (X right, Y up, -Z forward)
-      const d = [
-        this.xr.lastPos[0] - this.xr.originPos[0],
-        this.xr.lastPos[1] - this.xr.originPos[1],
-        this.xr.lastPos[2] - this.xr.originPos[2],
-      ];
-      // Поворачиваем в систему "сброса": X_ref = право на момент сброса, -Z_ref = вперёд
-      const rq = quatConj(this.xr.originQuat);
-      const dRef = rotateVecByQuat(d, rq);
-      // Пользовательские оси: dx_user = право, dy_user = вперёд (=-Z_ref)
-      const dx = dRef[0] * 100;
-      const dy = -dRef[2] * 100;
-      this.lastDisplacement = [dx, dy];
-      return [dx, dy];
-    }
-    // Fallback: quat (только наклон, без реального смещения)
-    const d = orientation.getCoilDisplacement();
-    this.lastDisplacement = d;
-    return d;
   },
 };
 
@@ -606,8 +428,13 @@ let dpr = Math.max(1, window.devicePixelRatio || 1);
 
 function resize2d() {
   const r = canvas2d.getBoundingClientRect();
-  canvas2d.width  = Math.max(1, Math.round(r.width * dpr));
+  canvas2d.width  = Math.max(1, Math.round(r.width  * dpr));
   canvas2d.height = Math.max(1, Math.round(r.height * dpr));
+}
+function resize3d() {
+  const r = canvas3d.getBoundingClientRect();
+  canvas3d.width  = Math.max(1, Math.round(r.width  * dpr));
+  canvas3d.height = Math.max(1, Math.round(r.height * dpr));
 }
 window.addEventListener('resize', () => { resize2d(); resize3d(); });
 
@@ -682,7 +509,7 @@ function initGL() {
   gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   gl.clearColor(0,0,0,0); gl.disable(gl.CULL_FACE);
 
-  const N = Cfg.N, cell = Cfg.SCAN_SIZE / Math.max(1, N-1), half = Cfg.SCAN_SIZE / 2;
+  const N = Cfg.N, cell = Cfg.SCAN_SIZE / Math.max(1, N-1), half = Cfg.SCAN_SIZE/2;
   view3d.baseXY = new Float32Array(N*N*2);
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const k = j*N + i;
@@ -706,7 +533,7 @@ function initGL() {
 let bufVerts = null, bufIndices = null;
 function rebuildMesh(norm) {
   const N = Cfg.N;
-  const canvasH = canvas3d.height / dpr, canvasW = canvas3d.width / dpr;
+  const canvasH = canvas3d.height/dpr, canvasW = canvas3d.width/dpr;
   const halfW = canvasW/2, halfH = canvasH/2;
   const scale = (Math.min(canvasW, canvasH) / Cfg.SCAN_SIZE) * 0.8 * view3d.zoom;
   const zscale = Cfg.SCAN_SIZE * 0.4;
@@ -736,7 +563,7 @@ function rebuildMesh(norm) {
   const tris = view3d.tris;
   for (let t = 0; t < triCount; t++) {
     const a = tris[t*3], b = tris[t*3+1], c = tris[t*3+2];
-    depths[t] = (pz[a] + pz[b] + pz[c]) / 3; order[t] = t;
+    depths[t] = (pz[a] + pz[b] + pz[c])/3; order[t] = t;
   }
   const arr = Array.from(order).sort((i, j) => depths[i] - depths[j]);
   if (!bufIndices || bufIndices.length !== triCount*3) bufIndices = new Uint16Array(triCount*3);
@@ -757,8 +584,7 @@ function rebuildMesh(norm) {
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, bufIndices, gl.DYNAMIC_DRAW);
 }
 function draw3D() {
-  const W = canvas3d.width, H = canvas3d.height;
-  gl.viewport(0, 0, W, H);
+  gl.viewport(0, 0, canvas3d.width, canvas3d.height);
   gl.clear(gl.COLOR_BUFFER_BIT);
   gl.useProgram(glProg);
   gl.bindBuffer(gl.ARRAY_BUFFER, glVbo);
@@ -772,11 +598,6 @@ function draw3D() {
   gl.uniform1i(glUTex, 0);
   if (bufIndices && bufIndices.length)
     gl.drawElements(gl.TRIANGLES, bufIndices.length, gl.UNSIGNED_SHORT, 0);
-}
-function resize3d() {
-  const r = canvas3d.getBoundingClientRect();
-  canvas3d.width  = Math.max(1, Math.round(r.width * dpr));
-  canvas3d.height = Math.max(1, Math.round(r.height * dpr));
 }
 
 (function bind3dControls() {
@@ -809,152 +630,91 @@ function resize3d() {
    ============================================================ */
 const engine = new TomographyEngine();
 const state = {
-  mode: '3d', scanState: 'idle', inAR: false,
-  sim: { x:0, y:0, yaw:0, sig:0, freq:0, active:true },
+  view: '3d',
+  source: 'pinpoint',    // 'pinpoint' | 'sim'
+  scanState: 'idle',
   calib: null,
+  sim: { x:0, y:0, sig:0, freq:0, active:true },
   isAndroid: /Android/i.test(navigator.userAgent),
 };
 const UI = {
   freq: document.getElementById('lbl-freq'),
   sig:  document.getElementById('lbl-sig'),
-  yaw:  document.getElementById('lbl-yaw'),
-  compass: document.getElementById('lbl-compass'),
+  alpha: document.getElementById('lbl-alpha'),
+  theta: document.getElementById('lbl-theta'),
   state: document.getElementById('lbl-state'),
   debug: document.getElementById('lbl-debug'),
-  mode: document.getElementById('btn-mode'),
-  stop: document.getElementById('btn-stop'),
-  reset: document.getElementById('btn-reset'),
+  hint: document.getElementById('hint'),
+  srcBtn: document.getElementById('btn-src'),
+  viewBtn: document.getElementById('btn-view'),
   zero: document.getElementById('btn-zero'),
-  ar: document.getElementById('btn-ar'),
+  stop: document.getElementById('btn-stop'),
   settings: document.getElementById('btn-settings'),
   modal: document.getElementById('modal'),
   toast: document.getElementById('toast'),
-  arHud: document.getElementById('ar-hud'),
-  arPos: document.getElementById('ar-pos'),
-  arSig: document.getElementById('ar-sig'),
-  arFreq: document.getElementById('ar-freq'),
-  arState: document.getElementById('ar-state'),
 };
-
 function toast(msg, ms = 3000) {
   UI.toast.textContent = msg;
   UI.toast.style.display = 'block';
   clearTimeout(UI.toast._t);
   UI.toast._t = setTimeout(() => UI.toast.style.display = 'none', ms);
 }
+function showHint(msg, ms = 4000) {
+  UI.hint.textContent = msg;
+  UI.hint.classList.add('show');
+  clearTimeout(UI.hint._t);
+  UI.hint._t = setTimeout(() => UI.hint.classList.remove('show'), ms);
+}
 
-UI.mode.onclick = () => {
-  if (state.inAR) return;
-  state.mode = state.mode === '2d' ? '3d' : '2d';
-  UI.mode.textContent = state.mode === '2d' ? '3D' : '2D';
-  const is2d = state.mode === '2d';
-  canvas2d.style.display = is2d ? 'block' : 'none';
-  canvas3d.style.display = is2d ? 'none' : 'block';
+UI.srcBtn.onclick = () => {
+  state.source = state.source === 'pinpoint' ? 'sim' : 'pinpoint';
+  UI.srcBtn.textContent = state.source === 'pinpoint' ? 'PINPOINT' : 'SIM';
+  if (state.source === 'pinpoint') {
+    showHint('Обход цели:\n1) Держите телефон неподвижно 2 сек\n2) Нажмите ОБНУЛИТЬ\n3) Медленно обходите 360°, делая взмахи', 6000);
+  }
+};
+UI.viewBtn.onclick = () => {
+  state.view = state.view === '3d' ? '2d' : '3d';
+  UI.viewBtn.textContent = state.view === '3d' ? '3D' : '2D';
+  canvas2d.style.display = state.view === '2d' ? 'block' : 'none';
+  canvas3d.style.display = state.view === '3d' ? 'block' : 'none';
 };
 UI.stop.onclick = () => {
   if (state.scanState === 'recording') {
     state.scanState = 'frozen';
-    UI.stop.textContent = 'ЗАМОРОЖ.';
+    UI.stop.textContent = 'ПРОДОЛЖ.';
     UI.stop.style.background = '#333';
+  } else if (state.scanState === 'frozen') {
+    state.scanState = 'recording';
+    UI.stop.textContent = 'СТОП';
+    UI.stop.style.background = '';
   }
-};
-UI.reset.onclick = () => {
-  engine.reset();
-  state.calib = null;
-  state.scanState = 'idle';
-  UI.stop.textContent = 'СТОП';
-  UI.stop.style.background = '';
 };
 UI.zero.onclick = () => {
-  if (state.isAndroid && !orientation.hasData && !positioning.xr.hasPose) {
-    toast('Нет данных ориентации. Проверьте разрешение датчика.');
-    return;
-  }
-  positioning.resetOrigin();
+  pinpoint.reset();
   engine.reset();
   state.scanState = 'idle';
-  state.sim.yaw = 0; state.sim.x = 0; state.sim.y = 0;
   UI.stop.textContent = 'СТОП';
   UI.stop.style.background = '';
-  toast('Положение обнулено.');
+  showHint('Калибровка... держите телефон неподвижно', 1800);
+  if (state.source === 'sim') {
+    state.sim.x = 0; state.sim.y = 0;
+  }
 };
 
 window.addEventListener('mousemove', (e) => {
-  if (state.isAndroid) return;
+  if (state.source !== 'sim') return;
   const w = window.innerWidth, h = window.innerHeight;
   state.sim.x = (e.clientX/w - 0.5) * Cfg.SCAN_SIZE;
   state.sim.y = (0.5 - e.clientY/h) * Cfg.SCAN_SIZE;
-  state.sim.yaw = (e.clientX/w) * 360 - 180;
-  if (!state.sim.active) return;
   const d = Math.hypot(state.sim.x, state.sim.y);
-  state.sim.sig  = Math.max(0, Math.exp(-(d*d)/(2*15*15))*8 + 0.1*randn());
-  state.sim.freq = Math.max(50, 400 + 600*Math.exp(-(d*d)/(2*20*20)) + 2*randn());
+  state.sim.sig  = Math.max(0, Math.exp(-(d*d)/(2*10*10))*8 + 0.1*randn());
+  state.sim.freq = Math.max(50, 400 + 600*Math.exp(-(d*d)/(2*15*15)) + 2*randn());
 });
 function randn() { return Math.sqrt(-2*Math.log(Math.random()))*Math.cos(2*Math.PI*Math.random()); }
 
-/* ============================================================
-   AR ENTER/EXIT
-   ============================================================ */
-UI.ar.onclick = async () => {
-  if (state.inAR) {
-    await positioning.exitXR();
-    return;
-  }
-  if (audio.ctx && audio.ctx.state === 'suspended') {
-    try { await audio.ctx.resume(); } catch(e){}
-  }
-  try {
-    await positioning.enterXR();
-    state.inAR = true;
-    UI.ar.textContent = 'ВЫЙТИ AR';
-    UI.ar.style.background = '#a04000';
-    document.getElementById('topbar').style.display = 'none';
-    document.getElementById('bottombar').style.display = 'none';
-    document.getElementById('content').style.display = 'none';
-    UI.arHud.classList.add('active');
-    UI.arHud.style.display = 'block';
-    toast('Направьте телефон вперёд, нажмите ОБНУЛИТЬ, идите и машите.', 5000);
-  } catch (e) {
-    toast('AR недоступен: ' + (e.message || e));
-  }
-};
-window._onAREnded = () => {
-  state.inAR = false;
-  UI.ar.textContent = 'AR РЕЖИМ';
-  UI.ar.style.background = '';
-  document.getElementById('topbar').style.display = '';
-  document.getElementById('bottombar').style.display = '';
-  document.getElementById('content').style.display = '';
-  UI.arHud.classList.remove('active');
-  UI.arHud.style.display = 'none';
-  // Показываем 3D после AR
-  state.mode = '3d';
-  UI.mode.textContent = '2D';
-  canvas3d.style.display = 'block';
-  canvas2d.style.display = 'none';
-  toast('AR завершён. Томограмма построена.');
-};
-document.getElementById('ar-zero').onclick = () => {
-  positioning.resetOrigin();
-  toast('Позиция обнулена. Идите вперёд и машите.');
-};
-document.getElementById('ar-stop').onclick = () => {
-  if (state.scanState === 'recording') {
-    state.scanState = 'frozen';
-    document.getElementById('ar-stop').textContent = 'ПРОДОЛЖИТЬ';
-  } else {
-    state.scanState = 'recording';
-    document.getElementById('ar-stop').textContent = 'СТОП';
-  }
-};
-document.getElementById('ar-exit').onclick = () => { positioning.exitXR(); };
-
-/* ============================================================
-   CALIB
-   ============================================================ */
 function startCalib(kind) {
   state.calib = { kind, tEnd: performance.now() + 2500, freqs: [] };
-  UI.state.textContent = 'КАЛИБР ' + kind.toUpperCase() + '...';
 }
 function finishCalibIfNeeded(now, freq) {
   if (!state.calib) return;
@@ -967,114 +727,95 @@ function finishCalibIfNeeded(now, freq) {
     if (state.calib.kind === 'ferrous') Cfg.F_FERROUS = [l, h];
     else if (state.calib.kind === 'color') Cfg.F_COLOR = [l, h];
     else Cfg.F_FOIL = [l, h];
-    toast(`Калибровка ${state.calib.kind}: ${l.toFixed(0)}–${h.toFixed(0)} Hz`);
+    toast(`Калибр ${state.calib.kind}: ${l.toFixed(0)}–${h.toFixed(0)} Hz`);
     saveCfg(); refreshRanges();
-  } else {
-    toast('Мало сигнала для калибровки');
-  }
+  } else toast('Мало сигнала');
   state.calib = null;
 }
 
 /* ============================================================
-   MAIN LOOP — tickLogic вызывается из RAF или из XR-RAF
+   MAIN LOOP
    ============================================================ */
 let lastAudio = { rms:0, freq:0 };
 let frameCount = 0;
-window._tickLogic = function() {
+
+function tick() {
   const now = performance.now();
   if (audio.running) lastAudio = audio.read();
 
-  let sig, freq, dispX = 0, dispY = 0, yawEff = 0;
-  if (positioning.mode === 'xr' && positioning.xr.hasPose) {
-    sig = lastAudio.rms; freq = lastAudio.freq;
-    [dispX, dispY] = positioning.getDisplacement();
-  } else if (state.isAndroid && orientation.hasData) {
-    sig = lastAudio.rms; freq = lastAudio.freq;
-    [dispX, dispY] = positioning.getDisplacement();
+  let sig, freq, coilX = 0, coilY = 0;
+  if (state.source === 'pinpoint') {
+    sig = lastAudio.rms;
+    freq = lastAudio.freq;
+    [coilX, coilY] = pinpoint.getCoilXY();
   } else {
-    if (state.sim.active) { sig = state.sim.sig; freq = state.sim.freq; }
-    else { sig = lastAudio.rms * 20; freq = lastAudio.freq; }
-    dispX = state.sim.x; dispY = state.sim.y; yawEff = state.sim.yaw;
+    sig = state.sim.sig; freq = state.sim.freq;
+    coilX = state.sim.x; coilY = state.sim.y;
   }
 
   finishCalibIfNeeded(now, freq);
 
   if (state.scanState === 'idle' && sig >= Cfg.NOISE_GATE) {
     state.scanState = 'recording';
-    if (!state.inAR) { UI.stop.textContent = 'СТОП'; UI.stop.style.background = ''; }
+    UI.stop.textContent = 'СТОП';
+    UI.stop.style.background = '';
   }
-
   if (state.scanState === 'recording') {
-    engine.addSampleXY(sig, freq, dispX, dispY);
+    engine.addSampleXY(sig, freq, coilX, coilY);
   } else if (state.scanState !== 'frozen') {
     engine._trailDecay();
   }
 
-  const sigPct  = Math.min(100, sig * (state.isAndroid ? 500 : 20)).toFixed(0) + ' %';
-  const freqStr = freq.toFixed(0) + ' Hz';
+  UI.sig.textContent  = Math.min(100, sig * (state.source === 'pinpoint' ? 500 : 20)).toFixed(0) + ' %';
+  UI.freq.textContent = freq.toFixed(0) + ' Hz';
+  UI.alpha.textContent = pinpoint.deg(pinpoint.alpha) + '°';
+  UI.theta.textContent = pinpoint.deg(pinpoint.theta) + '°';
+  UI.state.textContent = {
+    idle: 'ЖДУ', recording: 'ЗАПИСЬ', frozen: 'СТОП'
+  }[state.scanState] || state.scanState;
 
-  if (!state.inAR) {
-    UI.sig.textContent = sigPct;
-    UI.freq.textContent = freqStr;
-    UI.yaw.textContent = yawEff.toFixed(0) + '°';
-    UI.compass.textContent = compass.hasData ? compass.heading.toFixed(0) + '°C' : '—';
-    UI.state.textContent = {
-      idle: 'ЖДУ СИГНАЛ', recording: 'СКАНИРОВАНИЕ', frozen: 'ЗАМОРОЖЕНО'
-    }[state.scanState] || state.scanState;
-
-    if ((frameCount++ & 3) === 0) {
-      let src;
-      if (positioning.mode === 'xr') src = 'XR ';
-      else if (orientation.hasData)   src = 'QUAT ';
-      else                            src = 'SIM ';
+  if ((frameCount++ & 3) === 0) {
+    if (state.source === 'pinpoint') {
+      const srcTxt = !pinpoint.hasData ? 'НЕТ ДАТЧИКА' :
+                     !pinpoint.calibrated ? 'КАЛИБРОВКА...' :
+                     `α:${pinpoint.deg(pinpoint.alpha)}° θ:${pinpoint.deg(pinpoint.theta)}°`;
       UI.debug.textContent =
-        `${src}dx:${dispX.toFixed(1)} dy:${dispY.toFixed(1)} см` +
-        (compass.hasData ? ` | K:${compass.heading.toFixed(0)}°` : '');
-    }
-
-    const is2d = state.mode === '2d';
-    if (is2d) {
-      render2D();
+        `${srcTxt}  ·  катушка: X=${coilX.toFixed(1)} Y=${coilY.toFixed(1)} см`;
     } else {
-      const norm = engine.processForDisplay();
-      rebuildMesh(norm);
-      draw3D();
-    }
-  } else {
-    // AR HUD — обновляем только текст
-    if ((frameCount++ & 2) === 0) {
-      UI.arPos.textContent = dispX.toFixed(1) + ', ' + dispY.toFixed(1) + ' см';
-      UI.arSig.textContent = sigPct;
-      UI.arFreq.textContent = freqStr;
-      UI.arState.textContent = {
-        idle: 'ЖДУ', recording: 'ЗАПИСЬ', frozen: 'СТОП'
-      }[state.scanState] || state.scanState;
+      UI.debug.textContent = `SIM · X=${coilX.toFixed(1)} Y=${coilY.toFixed(1)} см`;
     }
   }
-};
 
-function tick() {
-  window._tickLogic();
-  // В AR-режиме этот RAF может быть приостановлен — тогда tick крутится из XR-RAF
+  if (state.view === '2d') {
+    render2D();
+  } else {
+    const norm = engine.processForDisplay();
+    rebuildMesh(norm);
+    draw3D();
+  }
   requestAnimationFrame(tick);
 }
 
 /* ============================================================
-   SETTINGS UI
+   SETTINGS
    ============================================================ */
 const SETTINGS_SPEC = [
   { key:'SHAFT_CM',   label:'Длина штанги (см)', min:20, max:100, step:1,    fmt:v=>v.toFixed(0) },
-  { key:'LATENCY_MS', label:'Audio Latency (ms)', min:0, max:150, step:1,    fmt:v=>v.toFixed(0) },
-  { key:'NOISE_GATE', label:'Noise Gate',        min:0, max:20,  step:0.1,  fmt:v=>v.toFixed(2) },
-  { key:'GAIN',       label:'Gain',              min:0.1, max:5, step:0.05, fmt:v=>v.toFixed(2) },
-  { key:'GAMMA',      label:'Sharpness (Gamma)', min:1, max:3,   step:0.05, fmt:v=>v.toFixed(2) },
-  { key:'SHARPEN',    label:'Unsharp Mask',      min:0, max:3,   step:0.05, fmt:v=>v.toFixed(2) },
-  { key:'BLUR',       label:'Smoothing (Gauss)', min:0, max:3,   step:0.05, fmt:v=>v.toFixed(2) },
+  { key:'SCAN_SIZE',  label:'Размер сетки (см)', min:15, max:100, step:5,    fmt:v=>v.toFixed(0) },
+  { key:'BODY_HZ',    label:'ФНЧ обхода (Hz)',   min:0.1, max:1,  step:0.05, fmt:v=>v.toFixed(2) },
+  { key:'LATENCY_MS', label:'Latency (ms)',      min:0,  max:150, step:1,    fmt:v=>v.toFixed(0) },
+  { key:'NOISE_GATE', label:'Noise Gate',        min:0,  max:20,  step:0.1,  fmt:v=>v.toFixed(2) },
+  { key:'GAIN',       label:'Gain',              min:0.1,max:5,   step:0.05, fmt:v=>v.toFixed(2) },
+  { key:'GAMMA',      label:'Gamma',             min:1,  max:3,   step:0.05, fmt:v=>v.toFixed(2) },
+  { key:'SHARPEN',    label:'Unsharp',           min:0,  max:3,   step:0.05, fmt:v=>v.toFixed(2) },
+  { key:'BLUR',       label:'Smooth (Gauss)',    min:0,  max:3,   step:0.05, fmt:v=>v.toFixed(2) },
 ];
 const CHECKBOX_SPEC = [
-  { key:'AUTO_SCALE', label:'Авто-масштаб' },
-  { key:'INV_X',      label:'Инверсия X' },
-  { key:'INV_Y',      label:'Инверсия Y' },
+  { key:'INV_X', label:'Инверсия X' },
+  { key:'INV_Y', label:'Инверсия Y' },
+];
+const GYRO_SPEC = [
+  { key:'GYRO_SIGN', label:'Инверсия направления обхода', opt:[-1, 1] },
 ];
 
 function buildSettingsUI() {
@@ -1101,7 +842,15 @@ function buildSettingsUI() {
     inp.onchange = () => { Cfg[spec.key] = inp.checked; };
     row.append(lab, inp); root.appendChild(row);
   });
-  refreshRanges(); refreshMountButtons();
+  GYRO_SPEC.forEach(spec => {
+    const row = document.createElement('div'); row.className = 'row';
+    const lab = document.createElement('label'); lab.textContent = spec.label;
+    const inp = document.createElement('input'); inp.type = 'checkbox';
+    inp.checked = Cfg[spec.key] === -1;
+    inp.onchange = () => { Cfg[spec.key] = inp.checked ? -1 : 1; };
+    row.append(lab, inp); root.appendChild(row);
+  });
+  refreshRanges();
 }
 function refreshRanges() {
   document.getElementById('ranges-lbl').textContent =
@@ -1109,31 +858,18 @@ function refreshRanges() {
     `Цветмет: ${Cfg.F_COLOR[0].toFixed(0)}-${Cfg.F_COLOR[1].toFixed(0)} Hz\n` +
     `Фольга:  ${Cfg.F_FOIL[0].toFixed(0)}-${Cfg.F_FOIL[1].toFixed(0)} Hz`;
 }
-function refreshMountButtons() {
-  document.querySelectorAll('#mount-grid button').forEach(b => {
-    b.classList.toggle('active', b.dataset.mount === Cfg.MOUNT_DIR);
-  });
-}
-document.querySelectorAll('#mount-grid button').forEach(b => {
-  b.onclick = () => {
-    Cfg.MOUNT_DIR = b.dataset.mount;
-    saveCfg(); refreshMountButtons();
-    orientation.resetAll(); engine.reset();
-    toast('Ось катушки: ' + b.textContent);
-  };
-});
 
 UI.settings.onclick = () => { buildSettingsUI(); UI.modal.classList.add('open'); };
 document.getElementById('btn-close-modal').onclick = () => { saveCfg(); UI.modal.classList.remove('open'); };
 UI.modal.querySelectorAll('[data-calib]').forEach(b => { b.onclick = () => startCalib(b.dataset.calib); });
 document.getElementById('btn-def').onclick = () => {
   Object.assign(Cfg, JSON.parse(JSON.stringify(DEFAULT_CFG)));
-  saveCfg(); toast('Настройки сброшены'); buildSettingsUI();
+  saveCfg(); toast('Сброшено'); buildSettingsUI();
+  pinpoint.reset();
 };
 document.getElementById('btn-3d-reset').onclick = () => { view3d.rotX=-60; view3d.rotY=30; view3d.zoom=1; };
 document.getElementById('btn-export').onclick = () => {
-  const data = engine.exportJSON();
-  const blob = new Blob([JSON.stringify(data)], { type:'application/json' });
+  const blob = new Blob([JSON.stringify(engine.exportJSON())], { type:'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = `tomogram_${Date.now()}.json`;
@@ -1150,24 +886,28 @@ async function boot() {
 
   compass.start();
 
-  const xrOk = await positioning.init();
-  if (xrOk) {
-    UI.ar.style.display = '';
-    toast('AR доступен. Используйте для точного позиционирования.', 4000);
+  const motionOk = await pinpoint.requestPermission();
+  if (motionOk) {
+    pinpoint.start();
+    toast('Датчики движения активны. Режим PINPOINT готов.', 3500);
+  } else {
+    toast('Нет разрешения на датчики движения — работает SIM.', 4000);
+    state.source = 'sim';
+    UI.srcBtn.textContent = 'SIM';
   }
 
   try { await audio.start(); }
   catch (e) { toast('Микрофон недоступен. Проверьте HTTPS и разрешение.'); }
 
-  if (orientation.supported) {
-    const granted = await orientation.requestPermission();
-    if (granted) {
-      orientation.start();
-      toast('Датчик ориентации активен.', 3000);
-    } else {
-      toast('Датчик ориентации недоступен. Симуляция мышью.');
-    }
-  }
+  showHint(
+    'ИНСТРУКЦИЯ PINPOINT:\n' +
+    '1) Держите телефон на штанге неподвижно\n' +
+    '2) Нажмите ОБНУЛИТЬ\n' +
+    '3) Медленно обходите цель (30–60 сек)\n' +
+    '4) Одновременно делайте обычные взмахи штанги\n' +
+    '5) Сигнал заполнит сетку автоматически',
+    12000
+  );
 
   requestAnimationFrame(tick);
 }
