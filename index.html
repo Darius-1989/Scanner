@@ -21,13 +21,14 @@
   #view2d { background:#000; display:none; }
   #view3d { background:transparent; }
   #bottombar { border-top:1px solid #222; justify-content:space-between; flex-wrap:wrap; }
-  #bottombar button { flex:1; min-width:60px; padding:10px 4px; font-size:11px; line-height:1.1;
+  #bottombar button { flex:1; min-width:55px; padding:10px 3px; font-size:10px; line-height:1.1;
     background:#1a1a24; color:#ddd; border:1px solid #333; border-radius:6px;
     cursor:pointer; font-weight:600; }
   #bottombar button:active { background:#2a2a3a; }
   #bottombar #btn-stop { background:#b02020; border-color:#d04040; }
   #bottombar #btn-zero { background:#25701f; border-color:#3a9032; }
   #bottombar #btn-settings { background:#333; }
+  #bottombar #btn-ar { background:#0d5a8a; border-color:#1a7fb8; display:none; }
 
   #modal { display:none; position:fixed; inset:0; background:rgba(0,0,0,.85);
     z-index:100; overflow-y:auto; padding:16px; }
@@ -55,6 +56,22 @@
     background:rgba(30,30,40,.95); color:#fff; padding:12px 18px; border-radius:8px;
     font-size:13px; max-width:90vw; text-align:center; z-index:200;
     box-shadow:0 4px 20px rgba(0,0,0,.5); display:none; pointer-events:none; }
+
+  /* AR HUD — минимальный оверлей, только он виден в AR-сессии */
+  #ar-hud { display:none; position:fixed; inset:0; z-index:150; pointer-events:none;
+    font-family:-apple-system, Roboto, sans-serif; color:#fff; }
+  #ar-hud.active { display:block; }
+  #ar-hud .panel { position:absolute; top:12px; left:12px; background:rgba(0,0,0,.75);
+    padding:12px 14px; border-radius:8px; font-size:14px; line-height:1.6;
+    pointer-events:auto; min-width:180px; }
+  #ar-hud .panel b { color:#8cf; }
+  #ar-hud .btns { position:absolute; bottom:20px; left:0; right:0;
+    display:flex; justify-content:center; gap:10px; pointer-events:auto; }
+  #ar-hud .btns button { padding:14px 18px; font-size:14px; font-weight:600;
+    border-radius:10px; border:none; color:#fff; cursor:pointer; }
+  #ar-hud .btns .zero { background:#25701f; }
+  #ar-hud .btns .stop { background:#b02020; }
+  #ar-hud .btns .exit { background:#333; }
 </style>
 </head>
 <body>
@@ -63,6 +80,7 @@
     <span id="lbl-freq">0 Hz</span>
     <span id="lbl-sig">0 %</span>
     <span id="lbl-yaw">0°</span>
+    <span id="lbl-compass">—</span>
     <span id="lbl-state">ЖДУ СИГНАЛ</span>
     <span id="lbl-debug">—</span>
   </div>
@@ -71,11 +89,12 @@
     <canvas id="view3d"></canvas>
   </div>
   <div id="bottombar">
-    <button id="btn-mode">2D ПОИСК</button>
+    <button id="btn-mode">2D</button>
     <button id="btn-stop">СТОП</button>
     <button id="btn-reset">СБРОС</button>
-    <button id="btn-zero">ОБНУЛИТЬ<br>ПОЛОЖЕНИЕ</button>
-    <button id="btn-settings">НАСТРОЙКИ</button>
+    <button id="btn-zero">ОБНУЛИТЬ</button>
+    <button id="btn-ar">AR РЕЖИМ</button>
+    <button id="btn-settings">НАСТР.</button>
   </div>
 </div>
 
@@ -93,7 +112,7 @@
     <button data-mount="back">В экран</button>
   </div>
   <div style="font-size:11px;color:#888;margin:6px 0;">
-    Выберите направление, куда от телефона идёт штанга к катушке.
+    Куда от телефона идёт штанга к катушке. Для режима AR не используется.
   </div>
 
   <div class="ranges" id="ranges-lbl"></div>
@@ -107,6 +126,21 @@
   <button class="full" id="btn-export">Экспорт .json</button>
   <button class="full" id="btn-close-modal">Закрыть</button>
 </div></div>
+
+<!-- Минимальный AR HUD: рендерится поверх AR-сессии через dom-overlay -->
+<div id="ar-hud">
+  <div class="panel">
+    <div>Позиция: <b id="ar-pos">0.0, 0.0 см</b></div>
+    <div>Сигнал: <b id="ar-sig">0 %</b></div>
+    <div>Частота: <b id="ar-freq">0 Hz</b></div>
+    <div>Статус: <b id="ar-state">—</b></div>
+  </div>
+  <div class="btns">
+    <button class="zero" id="ar-zero">ОБНУЛИТЬ</button>
+    <button class="stop" id="ar-stop">СТОП</button>
+    <button class="exit" id="ar-exit">ВЫЙТИ</button>
+  </div>
+</div>
 
 <div id="toast"></div>
 
@@ -157,14 +191,13 @@ function makePalette() {
 const PALETTE = makePalette();
 
 /* ============================================================
-   QUATERNION MATH (W3C: R = Rz(a)*Rx(b)*Ry(g), q = qz*qx*qy)
+   QUATERNION MATH
    ============================================================ */
 function eulerToQuat(alphaDeg, betaDeg, gammaDeg) {
   const a = alphaDeg*Math.PI/180, b = betaDeg*Math.PI/180, g = gammaDeg*Math.PI/180;
   const c1 = Math.cos(a/2), s1 = Math.sin(a/2);
   const c2 = Math.cos(b/2), s2 = Math.sin(b/2);
   const c3 = Math.cos(g/2), s3 = Math.sin(g/2);
-  // q = qz(alpha) * qx(beta) * qy(gamma), результат [x,y,z,w]
   return [
     c1*s2*c3 - s1*c2*s3,
     c1*c2*s3 + s1*s2*c3,
@@ -185,7 +218,6 @@ function quatNormalize(q) {
   const n = Math.hypot(q[0], q[1], q[2], q[3]) || 1;
   return [q[0]/n, q[1]/n, q[2]/n, q[3]/n];
 }
-// v' = q * v * q^-1, q=[x,y,z,w], v=[vx,vy,vz]
 function rotateVecByQuat(v, q) {
   const qx = q[0], qy = q[1], qz = q[2], qw = q[3];
   const vx = v[0], vy = v[1], vz = v[2];
@@ -198,8 +230,6 @@ function rotateVecByQuat(v, q) {
     vz + qw*tz + qx*ty - qy*tx,
   ];
 }
-
-// Вектор от телефона к катушке в ЛОКАЛЬНОЙ системе телефона (W3C: X=вправо, Y=вверх экрана, Z=из экрана).
 function getCoilVector() {
   const L = Cfg.SHAFT_CM;
   switch (Cfg.MOUNT_DIR) {
@@ -207,8 +237,8 @@ function getCoilVector() {
     case 'down':  return [0, -L,  0];
     case 'right': return [ L, 0,  0];
     case 'left':  return [-L, 0,  0];
-    case 'fwd':   return [0,  0,  L];   // из экрана (на пользователя)
-    case 'back':  return [0,  0, -L];   // в экран (от пользователя)
+    case 'fwd':   return [0,  0,  L];
+    case 'back':  return [0,  0, -L];
     default:      return [0,  L,  0];
   }
 }
@@ -257,7 +287,6 @@ class TomographyEngine {
     }
     return true;
   }
-  // Прямой приём смещения (cx, cy) в сантиметрах в референсной системе координат
   addSampleXY(signal, freq, cx, cy) {
     const [gx, gy] = this.getGridCoords(Cfg.INV_X ? -cx : cx, Cfg.INV_Y ? -cy : cy);
     this.curGx = gx; this.curGy = gy;
@@ -358,17 +387,16 @@ const audio = {
 };
 
 /* ============================================================
-   ORIENTATION — кватернион + референс + гравитация
+   ORIENTATION — кватернион, референс, гравитация
    ============================================================ */
 const orientation = {
   supported: typeof DeviceOrientationEvent !== 'undefined',
   hasData: false,
-  curQuat: [0,0,0,1],   // [x,y,z,w]
-  refQuat: null,        // [x,y,z,w]
-  refGravity: null,     // единичный вектор гравитации в референс-фрейме
+  curQuat: [0,0,0,1],
+  refQuat: null,
+  refGravity: null,
   rawBeta: 0, rawGamma: 0, rawAlpha: 0,
   lastEvent: 0,
-  lastDisplacement: [0, 0],
 
   async requestPermission() {
     if (!this.supported) return false;
@@ -388,36 +416,26 @@ const orientation = {
       this.rawGamma = e.gamma || 0;
       this.curQuat = quatNormalize(eulerToQuat(this.rawAlpha, this.rawBeta, this.rawGamma));
       this.lastEvent = performance.now();
-      if (!this.refQuat) this.setReference();   // авто-нулевая точка
+      if (!this.refQuat) this.setReference();
     });
   },
 
-  // Установить текущую позу как опорную
   setReference() {
     this.refQuat = this.curQuat.slice();
-    // Гравитация в мировом фрейме = [0,0,-1] (вниз, Z-вверх по W3C).
-    // Переводим в референс-фрейм: R_ref^-1 * [0,0,-1] = rotate([0,0,-1], conj(refQuat))
     const g = rotateVecByQuat([0,0,-1], quatConj(this.refQuat));
     const n = Math.hypot(g[0], g[1], g[2]) || 1;
     this.refGravity = [g[0]/n, g[1]/n, g[2]/n];
   },
 
-  // Смещение конца штанги в горизонтальной плоскости относительно момента обнуления.
-  // Возвращает [dx, dy] в сантиметрах. X — вправо, Y — вперёд (в системе телефона на момент обнуления).
   getCoilDisplacement() {
     if (!this.refQuat || !this.hasData) return [0, 0];
     const v = getCoilVector();
     const relQuat = quatMul(quatConj(this.refQuat), this.curQuat);
-    const P_cur_in_ref = rotateVecByQuat(v, relQuat);
-    // Смещение в 3D в референс-фрейме
-    let d = [P_cur_in_ref[0] - v[0],
-             P_cur_in_ref[1] - v[1],
-             P_cur_in_ref[2] - v[2]];
-    // Проекция на горизонталь (убираем компоненту вдоль гравитации)
+    const P = rotateVecByQuat(v, relQuat);
+    let d = [P[0] - v[0], P[1] - v[1], P[2] - v[2]];
     const g = this.refGravity;
     const dot = d[0]*g[0] + d[1]*g[1] + d[2]*g[2];
     d = [d[0] - dot*g[0], d[1] - dot*g[1], d[2] - dot*g[2]];
-    this.lastDisplacement = [d[0], d[1]];
     return [d[0], d[1]];
   },
 
@@ -428,6 +446,152 @@ const orientation = {
       const n = Math.hypot(g[0], g[1], g[2]) || 1;
       this.refGravity = [g[0]/n, g[1]/n, g[2]/n];
     }
+  },
+};
+
+/* ============================================================
+   COMPASS — deviceorientationabsolute + iOS webkitCompassHeading
+   ============================================================ */
+const compass = {
+  hasData: false,
+  heading: 0,   // 0 = север, 90 = восток
+  start() {
+    const handler = (e) => {
+      if (typeof e.webkitCompassHeading === 'number') {
+        this.heading = e.webkitCompassHeading;
+        this.hasData = true;
+      } else if (typeof e.alpha === 'number') {
+        // Android: alpha = 0..360 (по часовой от севера, если событие absolute)
+        this.heading = (360 - e.alpha) % 360;
+        this.hasData = true;
+      }
+    };
+    window.addEventListener('deviceorientationabsolute', handler);
+    // Fallback для Android, где absolute флаг идёт в обычном deviceorientation
+    window.addEventListener('deviceorientation', (e) => {
+      if (e.absolute === true || typeof e.webkitCompassHeading === 'number') handler(e);
+    });
+  },
+};
+
+/* ============================================================
+   POSITIONING — главный модуль
+   Приоритет: WebXR (реальная позиция) → quat (только наклон)
+   ============================================================ */
+const positioning = {
+  mode: 'quat',   // 'xr' | 'quat'
+  xr: {
+    supported: false,
+    session: null,
+    refSpace: null,
+    viewerSpace: null,
+    lastPos: [0, 0, 0],       // метры, WebXR (X right, Y up, -Z forward)
+    lastQuat: [0, 0, 0, 1],
+    originPos: [0, 0, 0],
+    originQuat: [0, 0, 0, 1],
+    originSet: false,
+    hasPose: false,
+    lastPosTime: 0,
+  },
+  lastDisplacement: [0, 0],
+
+  async init() {
+    if (navigator.xr) {
+      try {
+        this.xr.supported = await navigator.xr.isSessionSupported('immersive-ar');
+      } catch (e) { this.xr.supported = false; }
+    }
+    return this.xr.supported;
+  },
+
+  async enterXR() {
+    if (!navigator.xr) throw new Error('WebXR не поддерживается браузером');
+    if (!this.xr.supported) throw new Error('immersive-ar не поддерживается');
+
+    const session = await navigator.xr.requestSession('immersive-ar', {
+      requiredFeatures: ['local'],
+      optionalFeatures: ['dom-overlay'],
+      domOverlay: { root: document.getElementById('ar-hud') },
+    });
+    this.xr.session = session;
+    this.xr.refSpace    = await session.requestReferenceSpace('local');
+    this.xr.viewerSpace = await session.requestReferenceSpace('viewer');
+    this.xr.originSet = false;
+    this.xr.hasPose = false;
+
+    session.addEventListener('end', () => this._onXREnd());
+    session.addEventListener('select', () => {});
+
+    session.requestAnimationFrame((t, f) => this._xrLoop(f));
+    this.mode = 'xr';
+    return session;
+  },
+
+  async exitXR() {
+    if (this.xr.session) {
+      try { await this.xr.session.end(); } catch (e) {}
+    }
+  },
+
+  _onXREnd() {
+    this.xr.session = null;
+    this.mode = 'quat';
+    // НЕ сбрасываем originPos — оставляем для последующего отображения
+    if (window._onAREnded) window._onAREnded();
+  },
+
+  _xrLoop(frame) {
+    const session = this.xr.session;
+    if (!session) return;
+    const pose = frame.getViewerPose(this.xr.refSpace);
+    if (pose) {
+      const p = pose.transform.position, o = pose.transform.orientation;
+      this.xr.lastPos = [p.x, p.y, p.z];
+      this.xr.lastQuat = [o.x, o.y, o.z, o.w];
+      this.xr.lastPosTime = performance.now();
+      this.xr.hasPose = true;
+      if (!this.xr.originSet) {
+        this.xr.originPos = this.xr.lastPos.slice();
+        this.xr.originQuat = this.xr.lastQuat.slice();
+        this.xr.originSet = true;
+      }
+    }
+    // Обрабатываем основной цикл в XR-RAF (обычный RAF приостановлен в AR)
+    if (window._tickLogic) window._tickLogic();
+    session.requestAnimationFrame((t, f) => this._xrLoop(f));
+  },
+
+  resetOrigin() {
+    if (this.mode === 'xr' && this.xr.hasPose) {
+      this.xr.originPos = this.xr.lastPos.slice();
+      this.xr.originQuat = this.xr.lastQuat.slice();
+      this.xr.originSet = true;
+    }
+    orientation.resetAll();
+  },
+
+  // Главный метод: возвращает [dx, dy] в САНТИМЕТРАХ
+  getDisplacement() {
+    if (this.mode === 'xr' && this.xr.hasPose) {
+      // Позиция в системе WebXR (X right, Y up, -Z forward)
+      const d = [
+        this.xr.lastPos[0] - this.xr.originPos[0],
+        this.xr.lastPos[1] - this.xr.originPos[1],
+        this.xr.lastPos[2] - this.xr.originPos[2],
+      ];
+      // Поворачиваем в систему "сброса": X_ref = право на момент сброса, -Z_ref = вперёд
+      const rq = quatConj(this.xr.originQuat);
+      const dRef = rotateVecByQuat(d, rq);
+      // Пользовательские оси: dx_user = право, dy_user = вперёд (=-Z_ref)
+      const dx = dRef[0] * 100;
+      const dy = -dRef[2] * 100;
+      this.lastDisplacement = [dx, dy];
+      return [dx, dy];
+    }
+    // Fallback: quat (только наклон, без реального смещения)
+    const d = orientation.getCoilDisplacement();
+    this.lastDisplacement = d;
+    return d;
   },
 };
 
@@ -454,7 +618,6 @@ function render2D() {
   const d = img.data;
   const tArr = engine.trail, fArr = engine.gridFreq;
   for (let idx = 0; idx < N*N; idx++) {
-    // Флип по вертикали: строка 0 (gy=0, cy=-half, "юг") — внизу экрана
     const gx = idx % N, gy = (idx / N) | 0;
     const di = ((N-1-gy)*N + gx) * 4;
     const t = tArr[idx];
@@ -487,7 +650,7 @@ function render2D() {
 }
 
 /* ============================================================
-   3D VIEW (WebGL)
+   3D VIEW
    ============================================================ */
 const canvas3d = document.getElementById('view3d');
 const gl = canvas3d.getContext('webgl', { antialias:true, alpha:true });
@@ -509,22 +672,17 @@ function initGL() {
   glAPos = gl.getAttribLocation(glProg, 'aPos');
   glAUV  = gl.getAttribLocation(glProg, 'aUV');
   glUTex = gl.getUniformLocation(glProg, 'uTex');
-  glVbo = gl.createBuffer();
-  glIbo = gl.createBuffer();
+  glVbo = gl.createBuffer(); glIbo = gl.createBuffer();
   glTex = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, glTex);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  gl.enable(gl.BLEND);
-  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-  gl.clearColor(0, 0, 0, 0);
-  gl.disable(gl.CULL_FACE);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.clearColor(0,0,0,0); gl.disable(gl.CULL_FACE);
 
-  const N = Cfg.N;
-  const cell = Cfg.SCAN_SIZE / Math.max(1, N-1);
-  const half = Cfg.SCAN_SIZE / 2;
+  const N = Cfg.N, cell = Cfg.SCAN_SIZE / Math.max(1, N-1), half = Cfg.SCAN_SIZE / 2;
   view3d.baseXY = new Float32Array(N*N*2);
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const k = j*N + i;
@@ -549,10 +707,9 @@ let bufVerts = null, bufIndices = null;
 function rebuildMesh(norm) {
   const N = Cfg.N;
   const canvasH = canvas3d.height / dpr, canvasW = canvas3d.width / dpr;
-  const halfW = canvasW / 2, halfH = canvasH / 2;
+  const halfW = canvasW/2, halfH = canvasH/2;
   const scale = (Math.min(canvasW, canvasH) / Cfg.SCAN_SIZE) * 0.8 * view3d.zoom;
   const zscale = Cfg.SCAN_SIZE * 0.4;
-
   const z = new Float32Array(N*N);
   for (let k = 0; k < N*N; k++) z[k] = norm[k] * zscale;
 
@@ -563,54 +720,37 @@ function rebuildMesh(norm) {
   const camDist = 150;
   for (let k = 0; k < N*N; k++) {
     const x = bx[k*2], y = bx[k*2+1], zk = z[k];
-    const x1 = x*cy + zk*sy;
-    const z1 = -x*sy + zk*cy;
-    const y2 = y*cx - z1*sx;
-    const z2 = y*sx + z1*cx;
-    const zs = Math.max(camDist - z2, 10);
-    const persp = camDist / zs;
-    px[k] = x1*scale*persp;
-    py[k] = y2*scale*persp;
-    pz[k] = z2;
+    const x1 = x*cy + zk*sy, z1 = -x*sy + zk*cy;
+    const y2 = y*cx - z1*sx, z2 = y*sx + z1*cx;
+    const persp = camDist / Math.max(camDist - z2, 10);
+    px[k] = x1*scale*persp; py[k] = y2*scale*persp; pz[k] = z2;
   }
-
   if (!bufVerts || bufVerts.length !== N*N*4) bufVerts = new Float32Array(N*N*4);
   const uv = view3d.uv;
   for (let k = 0; k < N*N; k++) {
-    bufVerts[k*4]   = px[k] / halfW;
-    bufVerts[k*4+1] = py[k] / halfH;
-    bufVerts[k*4+2] = uv[k*2];
-    bufVerts[k*4+3] = uv[k*2+1];
+    bufVerts[k*4] = px[k]/halfW; bufVerts[k*4+1] = py[k]/halfH;
+    bufVerts[k*4+2] = uv[k*2];  bufVerts[k*4+3] = uv[k*2+1];
   }
-
   const triCount = (N-1)*(N-1)*2;
-  const order = new Uint32Array(triCount);
-  const depths = new Float32Array(triCount);
+  const order = new Uint32Array(triCount), depths = new Float32Array(triCount);
   const tris = view3d.tris;
   for (let t = 0; t < triCount; t++) {
     const a = tris[t*3], b = tris[t*3+1], c = tris[t*3+2];
-    depths[t] = (pz[a] + pz[b] + pz[c]) / 3;
-    order[t] = t;
+    depths[t] = (pz[a] + pz[b] + pz[c]) / 3; order[t] = t;
   }
   const arr = Array.from(order).sort((i, j) => depths[i] - depths[j]);
   if (!bufIndices || bufIndices.length !== triCount*3) bufIndices = new Uint16Array(triCount*3);
   for (let t = 0; t < triCount; t++) {
     const ti = arr[t]*3;
-    bufIndices[t*3]   = tris[ti];
-    bufIndices[t*3+1] = tris[ti+1];
-    bufIndices[t*3+2] = tris[ti+2];
+    bufIndices[t*3] = tris[ti]; bufIndices[t*3+1] = tris[ti+1]; bufIndices[t*3+2] = tris[ti+2];
   }
-
   const texData = new Uint8Array(N*N*3);
   for (let k = 0; k < N*N; k++) {
     const pi = Math.min(255, Math.max(0, Math.round(norm[k]*255)));
-    texData[k*3]   = PALETTE[pi*3];
-    texData[k*3+1] = PALETTE[pi*3+1];
-    texData[k*3+2] = PALETTE[pi*3+2];
+    texData[k*3] = PALETTE[pi*3]; texData[k*3+1] = PALETTE[pi*3+1]; texData[k*3+2] = PALETTE[pi*3+2];
   }
   gl.bindTexture(gl.TEXTURE_2D, glTex);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, N, N, 0, gl.RGB, gl.UNSIGNED_BYTE, texData);
-
   gl.bindBuffer(gl.ARRAY_BUFFER, glVbo);
   gl.bufferData(gl.ARRAY_BUFFER, bufVerts, gl.DYNAMIC_DRAW);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, glIbo);
@@ -630,8 +770,8 @@ function draw3D() {
   gl.activeTexture(gl.TEXTURE0);
   gl.bindTexture(gl.TEXTURE_2D, glTex);
   gl.uniform1i(glUTex, 0);
-  const idxCount = bufIndices ? bufIndices.length : 0;
-  if (idxCount) gl.drawElements(gl.TRIANGLES, idxCount, gl.UNSIGNED_SHORT, 0);
+  if (bufIndices && bufIndices.length)
+    gl.drawElements(gl.TRIANGLES, bufIndices.length, gl.UNSIGNED_SHORT, 0);
 }
 function resize3d() {
   const r = canvas3d.getBoundingClientRect();
@@ -669,7 +809,7 @@ function resize3d() {
    ============================================================ */
 const engine = new TomographyEngine();
 const state = {
-  mode: '3d', scanState: 'idle',
+  mode: '3d', scanState: 'idle', inAR: false,
   sim: { x:0, y:0, yaw:0, sig:0, freq:0, active:true },
   calib: null,
   isAndroid: /Android/i.test(navigator.userAgent),
@@ -678,15 +818,22 @@ const UI = {
   freq: document.getElementById('lbl-freq'),
   sig:  document.getElementById('lbl-sig'),
   yaw:  document.getElementById('lbl-yaw'),
+  compass: document.getElementById('lbl-compass'),
   state: document.getElementById('lbl-state'),
   debug: document.getElementById('lbl-debug'),
   mode: document.getElementById('btn-mode'),
   stop: document.getElementById('btn-stop'),
   reset: document.getElementById('btn-reset'),
   zero: document.getElementById('btn-zero'),
+  ar: document.getElementById('btn-ar'),
   settings: document.getElementById('btn-settings'),
   modal: document.getElementById('modal'),
   toast: document.getElementById('toast'),
+  arHud: document.getElementById('ar-hud'),
+  arPos: document.getElementById('ar-pos'),
+  arSig: document.getElementById('ar-sig'),
+  arFreq: document.getElementById('ar-freq'),
+  arState: document.getElementById('ar-state'),
 };
 
 function toast(msg, ms = 3000) {
@@ -697,8 +844,9 @@ function toast(msg, ms = 3000) {
 }
 
 UI.mode.onclick = () => {
+  if (state.inAR) return;
   state.mode = state.mode === '2d' ? '3d' : '2d';
-  UI.mode.textContent = state.mode === '2d' ? '3D ТОМОГРАФ' : '2D ПОИСК';
+  UI.mode.textContent = state.mode === '2d' ? '3D' : '2D';
   const is2d = state.mode === '2d';
   canvas2d.style.display = is2d ? 'block' : 'none';
   canvas3d.style.display = is2d ? 'none' : 'block';
@@ -706,7 +854,7 @@ UI.mode.onclick = () => {
 UI.stop.onclick = () => {
   if (state.scanState === 'recording') {
     state.scanState = 'frozen';
-    UI.stop.textContent = 'ЗАМОРОЖЕНО';
+    UI.stop.textContent = 'ЗАМОРОЖ.';
     UI.stop.style.background = '#333';
   }
 };
@@ -717,23 +865,18 @@ UI.reset.onclick = () => {
   UI.stop.textContent = 'СТОП';
   UI.stop.style.background = '';
 };
-UI.zero.onclick = async () => {
-  if (orientation.supported && !orientation.hasData) {
-    // попытаемся ещё раз запросить разрешение (iOS)
-    const ok = await orientation.requestPermission();
-    if (ok) { orientation.start(); await new Promise(r => setTimeout(r, 300)); }
-  }
-  if (state.isAndroid && !orientation.hasData) {
+UI.zero.onclick = () => {
+  if (state.isAndroid && !orientation.hasData && !positioning.xr.hasPose) {
     toast('Нет данных ориентации. Проверьте разрешение датчика.');
     return;
   }
-  orientation.resetAll();
+  positioning.resetOrigin();
   engine.reset();
   state.scanState = 'idle';
   state.sim.yaw = 0; state.sim.x = 0; state.sim.y = 0;
   UI.stop.textContent = 'СТОП';
   UI.stop.style.background = '';
-  toast('Положение обнулено.\nКатушка параллельна земле.');
+  toast('Положение обнулено.');
 };
 
 window.addEventListener('mousemove', (e) => {
@@ -749,6 +892,66 @@ window.addEventListener('mousemove', (e) => {
 });
 function randn() { return Math.sqrt(-2*Math.log(Math.random()))*Math.cos(2*Math.PI*Math.random()); }
 
+/* ============================================================
+   AR ENTER/EXIT
+   ============================================================ */
+UI.ar.onclick = async () => {
+  if (state.inAR) {
+    await positioning.exitXR();
+    return;
+  }
+  if (audio.ctx && audio.ctx.state === 'suspended') {
+    try { await audio.ctx.resume(); } catch(e){}
+  }
+  try {
+    await positioning.enterXR();
+    state.inAR = true;
+    UI.ar.textContent = 'ВЫЙТИ AR';
+    UI.ar.style.background = '#a04000';
+    document.getElementById('topbar').style.display = 'none';
+    document.getElementById('bottombar').style.display = 'none';
+    document.getElementById('content').style.display = 'none';
+    UI.arHud.classList.add('active');
+    UI.arHud.style.display = 'block';
+    toast('Направьте телефон вперёд, нажмите ОБНУЛИТЬ, идите и машите.', 5000);
+  } catch (e) {
+    toast('AR недоступен: ' + (e.message || e));
+  }
+};
+window._onAREnded = () => {
+  state.inAR = false;
+  UI.ar.textContent = 'AR РЕЖИМ';
+  UI.ar.style.background = '';
+  document.getElementById('topbar').style.display = '';
+  document.getElementById('bottombar').style.display = '';
+  document.getElementById('content').style.display = '';
+  UI.arHud.classList.remove('active');
+  UI.arHud.style.display = 'none';
+  // Показываем 3D после AR
+  state.mode = '3d';
+  UI.mode.textContent = '2D';
+  canvas3d.style.display = 'block';
+  canvas2d.style.display = 'none';
+  toast('AR завершён. Томограмма построена.');
+};
+document.getElementById('ar-zero').onclick = () => {
+  positioning.resetOrigin();
+  toast('Позиция обнулена. Идите вперёд и машите.');
+};
+document.getElementById('ar-stop').onclick = () => {
+  if (state.scanState === 'recording') {
+    state.scanState = 'frozen';
+    document.getElementById('ar-stop').textContent = 'ПРОДОЛЖИТЬ';
+  } else {
+    state.scanState = 'recording';
+    document.getElementById('ar-stop').textContent = 'СТОП';
+  }
+};
+document.getElementById('ar-exit').onclick = () => { positioning.exitXR(); };
+
+/* ============================================================
+   CALIB
+   ============================================================ */
 function startCalib(kind) {
   state.calib = { kind, tEnd: performance.now() + 2500, freqs: [] };
   UI.state.textContent = 'КАЛИБР ' + kind.toUpperCase() + '...';
@@ -773,21 +976,21 @@ function finishCalibIfNeeded(now, freq) {
 }
 
 /* ============================================================
-   MAIN LOOP
+   MAIN LOOP — tickLogic вызывается из RAF или из XR-RAF
    ============================================================ */
 let lastAudio = { rms:0, freq:0 };
 let frameCount = 0;
-function tick() {
+window._tickLogic = function() {
   const now = performance.now();
   if (audio.running) lastAudio = audio.read();
 
   let sig, freq, dispX = 0, dispY = 0, yawEff = 0;
-  if (state.isAndroid && orientation.hasData) {
+  if (positioning.mode === 'xr' && positioning.xr.hasPose) {
     sig = lastAudio.rms; freq = lastAudio.freq;
-    // latency-компенсация: orientation кэширует историю с deviceorientation,
-    // но здесь мы просто используем текущий quat (задержка датчика ~10–20 мс)
-    [dispX, dispY] = orientation.getCoilDisplacement();
-    yawEff = 0;
+    [dispX, dispY] = positioning.getDisplacement();
+  } else if (state.isAndroid && orientation.hasData) {
+    sig = lastAudio.rms; freq = lastAudio.freq;
+    [dispX, dispY] = positioning.getDisplacement();
   } else {
     if (state.sim.active) { sig = state.sim.sig; freq = state.sim.freq; }
     else { sig = lastAudio.rms * 20; freq = lastAudio.freq; }
@@ -798,8 +1001,7 @@ function tick() {
 
   if (state.scanState === 'idle' && sig >= Cfg.NOISE_GATE) {
     state.scanState = 'recording';
-    UI.stop.textContent = 'СТОП';
-    UI.stop.style.background = '';
+    if (!state.inAR) { UI.stop.textContent = 'СТОП'; UI.stop.style.background = ''; }
   }
 
   if (state.scanState === 'recording') {
@@ -808,32 +1010,52 @@ function tick() {
     engine._trailDecay();
   }
 
-  UI.sig.textContent  = Math.min(100, sig * (state.isAndroid ? 500 : 20)).toFixed(0) + ' %';
-  UI.freq.textContent = freq.toFixed(0) + ' Hz';
-  UI.yaw.textContent  = yawEff.toFixed(0) + '°';
-  UI.state.textContent = {
-    idle: 'ЖДУ СИГНАЛ', recording: 'СКАНИРОВАНИЕ', frozen: 'ЗАМОРОЖЕНО'
-  }[state.scanState] || state.scanState;
+  const sigPct  = Math.min(100, sig * (state.isAndroid ? 500 : 20)).toFixed(0) + ' %';
+  const freqStr = freq.toFixed(0) + ' Hz';
 
-  // Диагностика
-  if ((frameCount++ & 3) === 0) {
-    if (orientation.hasData) {
+  if (!state.inAR) {
+    UI.sig.textContent = sigPct;
+    UI.freq.textContent = freqStr;
+    UI.yaw.textContent = yawEff.toFixed(0) + '°';
+    UI.compass.textContent = compass.hasData ? compass.heading.toFixed(0) + '°C' : '—';
+    UI.state.textContent = {
+      idle: 'ЖДУ СИГНАЛ', recording: 'СКАНИРОВАНИЕ', frozen: 'ЗАМОРОЖЕНО'
+    }[state.scanState] || state.scanState;
+
+    if ((frameCount++ & 3) === 0) {
+      let src;
+      if (positioning.mode === 'xr') src = 'XR ';
+      else if (orientation.hasData)   src = 'QUAT ';
+      else                            src = 'SIM ';
       UI.debug.textContent =
-        `β${orientation.rawBeta.toFixed(0)}° γ${orientation.rawGamma.toFixed(0)}° ` +
-        `| dx:${dispX.toFixed(1)} dy:${dispY.toFixed(1)} см`;
+        `${src}dx:${dispX.toFixed(1)} dy:${dispY.toFixed(1)} см` +
+        (compass.hasData ? ` | K:${compass.heading.toFixed(0)}°` : '');
+    }
+
+    const is2d = state.mode === '2d';
+    if (is2d) {
+      render2D();
     } else {
-      UI.debug.textContent = `PC-симуляция  dx:${dispX.toFixed(1)} dy:${dispY.toFixed(1)} см`;
+      const norm = engine.processForDisplay();
+      rebuildMesh(norm);
+      draw3D();
+    }
+  } else {
+    // AR HUD — обновляем только текст
+    if ((frameCount++ & 2) === 0) {
+      UI.arPos.textContent = dispX.toFixed(1) + ', ' + dispY.toFixed(1) + ' см';
+      UI.arSig.textContent = sigPct;
+      UI.arFreq.textContent = freqStr;
+      UI.arState.textContent = {
+        idle: 'ЖДУ', recording: 'ЗАПИСЬ', frozen: 'СТОП'
+      }[state.scanState] || state.scanState;
     }
   }
+};
 
-  const is2d = state.mode === '2d';
-  if (is2d) {
-    render2D();
-  } else {
-    const norm = engine.processForDisplay();
-    rebuildMesh(norm);
-    draw3D();
-  }
+function tick() {
+  window._tickLogic();
+  // В AR-режиме этот RAF может быть приостановлен — тогда tick крутится из XR-RAF
   requestAnimationFrame(tick);
 }
 
@@ -879,8 +1101,7 @@ function buildSettingsUI() {
     inp.onchange = () => { Cfg[spec.key] = inp.checked; };
     row.append(lab, inp); root.appendChild(row);
   });
-  refreshRanges();
-  refreshMountButtons();
+  refreshRanges(); refreshMountButtons();
 }
 function refreshRanges() {
   document.getElementById('ranges-lbl').textContent =
@@ -896,28 +1117,20 @@ function refreshMountButtons() {
 document.querySelectorAll('#mount-grid button').forEach(b => {
   b.onclick = () => {
     Cfg.MOUNT_DIR = b.dataset.mount;
-    saveCfg();
-    refreshMountButtons();
-    orientation.resetAll();   // новая ось — новый референс
-    engine.reset();
+    saveCfg(); refreshMountButtons();
+    orientation.resetAll(); engine.reset();
     toast('Ось катушки: ' + b.textContent);
   };
 });
 
 UI.settings.onclick = () => { buildSettingsUI(); UI.modal.classList.add('open'); };
-document.getElementById('btn-close-modal').onclick = () => {
-  saveCfg(); UI.modal.classList.remove('open');
-};
-UI.modal.querySelectorAll('[data-calib]').forEach(b => {
-  b.onclick = () => startCalib(b.dataset.calib);
-});
+document.getElementById('btn-close-modal').onclick = () => { saveCfg(); UI.modal.classList.remove('open'); };
+UI.modal.querySelectorAll('[data-calib]').forEach(b => { b.onclick = () => startCalib(b.dataset.calib); });
 document.getElementById('btn-def').onclick = () => {
   Object.assign(Cfg, JSON.parse(JSON.stringify(DEFAULT_CFG)));
   saveCfg(); toast('Настройки сброшены'); buildSettingsUI();
 };
-document.getElementById('btn-3d-reset').onclick = () => {
-  view3d.rotX = -60; view3d.rotY = 30; view3d.zoom = 1;
-};
+document.getElementById('btn-3d-reset').onclick = () => { view3d.rotX=-60; view3d.rotY=30; view3d.zoom=1; };
 document.getElementById('btn-export').onclick = () => {
   const data = engine.exportJSON();
   const blob = new Blob([JSON.stringify(data)], { type:'application/json' });
@@ -933,8 +1146,15 @@ document.getElementById('btn-export').onclick = () => {
    BOOTSTRAP
    ============================================================ */
 async function boot() {
-  resize2d(); resize3d();
-  initGL();
+  resize2d(); resize3d(); initGL();
+
+  compass.start();
+
+  const xrOk = await positioning.init();
+  if (xrOk) {
+    UI.ar.style.display = '';
+    toast('AR доступен. Используйте для точного позиционирования.', 4000);
+  }
 
   try { await audio.start(); }
   catch (e) { toast('Микрофон недоступен. Проверьте HTTPS и разрешение.'); }
@@ -943,11 +1163,12 @@ async function boot() {
     const granted = await orientation.requestPermission();
     if (granted) {
       orientation.start();
-      toast('Датчик ориентации активен.\nНажмите «ОБНУЛИТЬ ПОЛОЖЕНИЕ» при параллельной земле катушке.', 5000);
+      toast('Датчик ориентации активен.', 3000);
     } else {
       toast('Датчик ориентации недоступен. Симуляция мышью.');
     }
   }
+
   requestAnimationFrame(tick);
 }
 boot();
