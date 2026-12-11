@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
-<title>Томограф · Pinpoint v2</title>
+<title>Томограф · Pinpoint v3 (pitch→Y)</title>
 <style>
   :root { --bar:#0d0d14; }
   * { box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent; }
@@ -40,9 +40,9 @@
   #modal h2 { font-size:16px; margin-bottom:12px; color:#eee; }
   #modal h3 { font-size:12px; color:#8cf; margin:14px 0 6px; text-transform:uppercase; letter-spacing:1px; }
   #modal .row { display:flex; align-items:center; gap:8px; margin:6px 0; font-size:12px; }
-  #modal .row label { flex:0 0 45%; }
+  #modal .row label { flex:0 0 50%; }
   #modal .row input[type=range] { flex:1; }
-  #modal .row .val { flex:0 0 50px; text-align:right; font-variant-numeric:tabular-nums; }
+  #modal .row .val { flex:0 0 45px; text-align:right; font-variant-numeric:tabular-nums; }
   #modal .row input[type=checkbox] { flex:0 0 auto; transform:scale(1.3); }
   #modal .btn-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin:10px 0; }
   #modal .btn-grid button,#modal .full { padding:10px; background:#1f1f2d; color:#ddd;
@@ -62,8 +62,8 @@
   <div id="topbar">
     <span id="lbl-freq">0 Hz</span>
     <span id="lbl-sig">0 %</span>
-    <span id="lbl-alpha">0°</span>
-    <span id="lbl-pitch">0°</span>
+    <span id="lbl-yaw">ψ 0°</span>
+    <span id="lbl-pitch">β 0°</span>
     <span id="lbl-state">ЖДУ</span>
     <span id="lbl-debug">—</span>
   </div>
@@ -84,6 +84,10 @@
 <div id="modal"><div class="sheet">
   <h2>Настройки</h2>
   <div id="settings-body"></div>
+  <h3>Ось штанги в телефоне</h3>
+  <div class="row"><label>MOUNT_DIR</label>
+    <select id="mount-sel" style="flex:1;padding:6px;background:#1f1f2d;color:#ddd;border:1px solid #333;border-radius:4px;"></select>
+  </div>
   <div class="ranges" id="ranges-lbl"></div>
   <div class="btn-grid">
     <button data-calib="ferrous">Калибр. ЧЕРМЕТ</button>
@@ -105,12 +109,11 @@
    CONFIG
    ============================================================ */
 const DEFAULT_CFG = {
-  N: 80,                  // плотнее сетка → лучше разрешение
-  SCAN_SIZE: 40.0,        // ±20 см от центра
-  SHAFT_CM: 40.0,
-  BODY_HZ: 0.35,          // ФНЧ разделения обхода/взмаха
-  YAW_INV: 1,             // 1 или -1
-  LATENCY_MS: 40.0,
+  N: 80, SCAN_SIZE: 40.0, SHAFT_CM: 40.0,
+  BODY_HZ: 0.35,             // ФНЧ для выделения α (обход) из ψ
+  PITCH_GAIN: 1.0,           // усиление Y от pitch
+  PITCH_INV: false,          // инверсия знака pitch→Y
+  YAW_SIGN: 1,               // +1/-1 — инверсия X от взмаха
   NOISE_GATE: 0.01, GAIN: 1.0,
   GAMMA: 1.7, SHARPEN: 1.0, BLUR: 0.8,
   INV_X: false, INV_Y: false,
@@ -139,7 +142,7 @@ function makePalette() {
       const [t0,c0] = anchors[j], [t1,c1] = anchors[j+1];
       if (t0 <= t && t <= t1) {
         const f = (t-t0)/Math.max(1e-6, t1-t0);
-        p[i*3]   = Math.round((c0[0]+f*(c1[0]-c0[0]))*255);
+        p[i*3] = Math.round((c0[0]+f*(c1[0]-c0[0]))*255);
         p[i*3+1] = Math.round((c0[1]+f*(c1[1]-c0[1]))*255);
         p[i*3+2] = Math.round((c0[2]+f*(c1[2]-c0[2]))*255);
         break;
@@ -153,8 +156,8 @@ const PALETTE = makePalette();
 /* ============================================================
    QUATERNION MATH
    ============================================================ */
-function eulerToQuat(alphaDeg, betaDeg, gammaDeg) {
-  const a = alphaDeg*Math.PI/180, b = betaDeg*Math.PI/180, g = gammaDeg*Math.PI/180;
+function eulerToQuat(aDeg, bDeg, gDeg) {
+  const a = aDeg*Math.PI/180, b = bDeg*Math.PI/180, g = gDeg*Math.PI/180;
   const c1 = Math.cos(a/2), s1 = Math.sin(a/2);
   const c2 = Math.cos(b/2), s2 = Math.sin(b/2);
   const c3 = Math.cos(g/2), s3 = Math.sin(g/2);
@@ -346,188 +349,109 @@ const audio = {
 };
 
 /* ============================================================
-   ★ IMU — МАГНИТОМЕТР + АКСЕЛЕРОМЕТР + ГИРОСКОП ★
+   ★ IMU — PITCH → Y + YAW → X ★
    ------------------------------------------------------------
-   Стратегия:
-   1. Первичная ориентация = deviceorientationabsolute (fusion OS)
-   2. Кватернион q_cur ← (alpha, beta, gamma) каждый сэмпл
-   3. Гироскоп (devicemotion.rotationRate) — быстрая коррекция
-      при коротких провалах/скачках deviceorientationabsolute
-   4. Q_rel = conj(q_ref)·q_cur — поворот от "нуля"
-   5. Вектор штанги проецируется на горизонталь → (Reff, angle_rel)
-   6. Разделение angle_rel на α (медленный обход) и θ (быстрый взмах)
+   Штанга (вектор в локальной системе телефона) → поворот на q_rel →
+   разложение на:
+     ψ (yaw)  → X через быструю/медленную компоненты
+     β (pitch) → Y через sin(β) - sin(β_ref)
    ============================================================ */
 const imu = {
   hasData: false,
   q_cur: [0,0,0,1],
   q_ref: null,
-  up_ref: null,
-  east_ref: null,
-  north_ref: null,
-  shaftAngle_0: 0,
-
+  psi_ref: 0,
+  beta_ref: 0,
   alphaLP: 0,
   lastAlphaUpdate: 0,
+  calibrated: false,
 
   // Диагностика
+  psi: 0, beta: 0,
+  thetaSwing: 0,
+  r_eff: 0, r_base: 0,
   rawAlpha: 0, rawBeta: 0, rawGamma: 0,
-  pitchDeg: 0, rollDeg: 0,
-  Reff: 0,
-  theta: 0,
-  angleRel: 0,
   magValid: false,
   lastUpdate: 0,
 
-  // gyro-буфер (для сглаживания между событиями orientation)
-  gyroW: [0,0,0],
-
   start() {
-    // Основной источник — deviceorientationabsolute
-    window.addEventListener('deviceorientationabsolute', (e) => {
-      this._onOrient(e, true);
-    });
-    // Fallback (на PC всегда работает, на Android обычно дублируется)
+    window.addEventListener('deviceorientationabsolute', (e) => this._onOrient(e, true));
     window.addEventListener('deviceorientation', (e) => {
-      // Пропускаем, если недавно приходил absolute
       if (performance.now() - this.lastUpdate > 1000 || e.absolute) {
         this._onOrient(e, !!e.absolute);
       }
     });
-    // Гироскоп — для сглаживания
-    window.addEventListener('devicemotion', (e) => {
-      const r = e.rotationRate;
-      if (r) {
-        this.gyroW[0] = (r.beta  || 0) * Math.PI/180;
-        this.gyroW[1] = (r.gamma || 0) * Math.PI/180;
-        this.gyroW[2] = (r.alpha || 0) * Math.PI/180;
-      }
-    });
   },
-
   async requestPermission() {
     let ok = true;
     if (typeof DeviceOrientationEvent !== 'undefined' &&
         typeof DeviceOrientationEvent.requestPermission === 'function') {
-      try {
-        ok = (await DeviceOrientationEvent.requestPermission()) === 'granted';
-      } catch (e) { ok = false; }
-    }
-    if (typeof DeviceMotionEvent !== 'undefined' &&
-        typeof DeviceMotionEvent.requestPermission === 'function') {
-      try { await DeviceMotionEvent.requestPermission(); } catch (e) {}
+      try { ok = (await DeviceOrientationEvent.requestPermission()) === 'granted'; }
+      catch (e) { ok = false; }
     }
     return ok;
   },
-
   _onOrient(e, absolute) {
     if (e.alpha === null && e.beta === null && e.gamma === null) return;
     this.rawAlpha = e.alpha || 0;
     this.rawBeta  = e.beta  || 0;
     this.rawGamma = e.gamma || 0;
     this.q_cur = quatNormalize(eulerToQuat(this.rawAlpha, this.rawBeta, this.rawGamma));
-    this.pitchDeg = this.rawBeta;
-    this.rollDeg  = this.rawGamma;
     this.hasData = true;
     this.magValid = absolute;
     this.lastUpdate = performance.now();
   },
-
-  // Установить текущую позу как "нулевую"
   reset() {
     if (!this.hasData) return false;
     this.q_ref = this.q_cur.slice();
-
-    // up в системе отсчёта (ref frame = device frame в момент сброса)
-    this.up_ref = rotateVecByQuat([0,0,1], quatConj(this.q_ref));
-    // Проекция X на горизонталь
-    const xDev = [1,0,0];
-    const xProj = xDev[0]*this.up_ref[0] + xDev[1]*this.up_ref[1] + xDev[2]*this.up_ref[2];
-    let xH = [xDev[0] - xProj*this.up_ref[0],
-              xDev[1] - xProj*this.up_ref[1],
-              xDev[2] - xProj*this.up_ref[2]];
-    let n = Math.hypot(...xH);
-    if (n < 0.3) {
-      // X почти вертикален → используем Y
-      const yDev = [0,1,0];
-      const yProj = yDev[0]*this.up_ref[0] + yDev[1]*this.up_ref[1] + yDev[2]*this.up_ref[2];
-      xH = [yDev[0] - yProj*this.up_ref[0],
-            yDev[1] - yProj*this.up_ref[1],
-            yDev[2] - yProj*this.up_ref[2]];
-      n = Math.hypot(...xH);
-    }
-    this.east_ref = [xH[0]/n, xH[1]/n, xH[2]/n];
-    this.north_ref = [
-      this.up_ref[1]*this.east_ref[2] - this.up_ref[2]*this.east_ref[1],
-      this.up_ref[2]*this.east_ref[0] - this.up_ref[0]*this.east_ref[2],
-      this.up_ref[0]*this.east_ref[1] - this.up_ref[1]*this.east_ref[0],
-    ];
-
-    // Угол штанги при сбросе
-    const vShaft = getCoilVector();
-    const vert0 = vShaft[0]*this.up_ref[0] + vShaft[1]*this.up_ref[1] + vShaft[2]*this.up_ref[2];
-    const vH0 = [vShaft[0] - vert0*this.up_ref[0],
-                 vShaft[1] - vert0*this.up_ref[1],
-                 vShaft[2] - vert0*this.up_ref[2]];
-    this.shaftAngle_0 = Math.atan2(
-      vH0[0]*this.north_ref[0] + vH0[1]*this.north_ref[1] + vH0[2]*this.north_ref[2],
-      vH0[0]*this.east_ref[0]  + vH0[1]*this.east_ref[1]  + vH0[2]*this.east_ref[2]
-    );
-
+    // Штанга в мире при reset:
+    const vLocal = getCoilVector();
+    const vWorld = rotateVecByQuat(vLocal, [0,0,0,1]);  // = vLocal
+    this.psi_ref  = Math.atan2(vWorld[0], vWorld[1]);
+    const rH = Math.hypot(vWorld[0], vWorld[1]);
+    this.beta_ref = Math.atan2(vWorld[2], rH);
     this.alphaLP = 0;
     this.lastAlphaUpdate = performance.now();
-    this.theta = 0;
-    this.angleRel = 0;
-    this.Reff = Cfg.SHAFT_CM;  // пока не знаем — assume
+    this.calibrated = true;
     return true;
   },
-
-  // Главный метод — возвращает [x, y] в см относительно центра цели
   update() {
     if (!this.q_ref || !this.hasData) return [0, 0];
-
     const q_rel = quatMul(quatConj(this.q_ref), this.q_cur);
+    const vLocal = getCoilVector();
+    const vWorld = rotateVecByQuat(vLocal, q_rel);
 
-    // Штанга в ref frame
-    const v_shaft = getCoilVector();
-    const v_ref = rotateVecByQuat(v_shaft, q_rel);
+    const rH = Math.hypot(vWorld[0], vWorld[1]);
+    const psi = Math.atan2(vWorld[0], vWorld[1]);
+    const beta = Math.atan2(vWorld[2], rH);
 
-    // Горизонтальная проекция
-    const vert = v_ref[0]*this.up_ref[0] + v_ref[1]*this.up_ref[1] + v_ref[2]*this.up_ref[2];
-    const vH = [v_ref[0] - vert*this.up_ref[0],
-                v_ref[1] - vert*this.up_ref[1],
-                v_ref[2] - vert*this.up_ref[2]];
-    const Reff = Math.hypot(vH[0], vH[1], vH[2]);
-
-    // Угол в горизонтальной плоскости
-    let shaftAngle = Math.atan2(
-      vH[0]*this.north_ref[0] + vH[1]*this.north_ref[1] + vH[2]*this.north_ref[2],
-      vH[0]*this.east_ref[0]  + vH[1]*this.east_ref[1]  + vH[2]*this.east_ref[2]
-    );
-    let angleRel = wrapAngle(shaftAngle - this.shaftAngle_0);
-
-    // Обновляем α (медленный ФНЧ)
+    // ψ разделяем на α (медленный) и θ (быстрый)
+    const dpsi = wrapAngle(psi - this.psi_ref);
     const now = performance.now();
     const dt = (now - this.lastAlphaUpdate)/1000;
     this.lastAlphaUpdate = now;
     if (dt > 0 && dt < 0.5) {
       const k = 1 - Math.exp(-2*Math.PI*Cfg.BODY_HZ*dt);
-      this.alphaLP += wrapAngle(angleRel - this.alphaLP) * k;
+      this.alphaLP += wrapAngle(dpsi - this.alphaLP) * k;
     }
+    const thetaSwing = wrapAngle(dpsi - this.alphaLP);
 
-    const theta = wrapAngle(angleRel - this.alphaLP);
+    // Сохраняем для диагностики
+    this.psi = psi; this.beta = beta;
+    this.thetaSwing = thetaSwing;
+    this.r_eff = rH;
+    this.r_base = Cfg.SHAFT_CM * Math.cos(this.beta_ref);
 
-    this.Reff = Reff;
-    this.theta = theta;
-    this.angleRel = angleRel;
+    // X от yaw-взмаха (тангенциально):
+    const x = -rH * Math.sin(thetaSwing) * Cfg.YAW_SIGN;
 
-    // Координаты катушки (при R_walk = Reff, т.к. пользователь обходит вокруг цели на том же радиусе)
-    const a = this.alphaLP * Cfg.YAW_INV;
-    const b = (this.alphaLP + theta) * Cfg.YAW_INV;
-    const x = Reff * (Math.cos(a) - Math.cos(b));
-    const y = Reff * (Math.sin(a) - Math.sin(b));
+    // Y от pitch (вертикальное смещение, знак = вверх/вниз):
+    const L = Cfg.SHAFT_CM;
+    let y = L * (Math.sin(beta) - Math.sin(this.beta_ref)) * Cfg.PITCH_GAIN;
+    if (Cfg.PITCH_INV) y = -y;
+
     return [x, y];
   },
-
   deg(rad) { return (rad * 180 / Math.PI).toFixed(0); },
 };
 
@@ -539,7 +463,6 @@ const ctx2d = canvas2d.getContext('2d');
 const off2d = document.createElement('canvas');
 const off2dCtx = off2d.getContext('2d');
 let dpr = Math.max(1, window.devicePixelRatio || 1);
-
 function resize2d() {
   const r = canvas2d.getBoundingClientRect();
   canvas2d.width  = Math.max(1, Math.round(r.width  * dpr));
@@ -641,7 +564,6 @@ function initGL() {
   }
   view3d.tris = new Uint16Array(tris);
 }
-
 let bufVerts = null, bufIndices = null;
 function rebuildMesh(norm) {
   const N = Cfg.N;
@@ -651,7 +573,6 @@ function rebuildMesh(norm) {
   const zscale = Cfg.SCAN_SIZE * 0.4;
   const z = new Float32Array(N*N);
   for (let k = 0; k < N*N; k++) z[k] = norm[k] * zscale;
-
   const rx = view3d.rotX*Math.PI/180, ry = view3d.rotY*Math.PI/180;
   const cx = Math.cos(rx), sx = Math.sin(rx), cy = Math.cos(ry), sy = Math.sin(ry);
   const bx = view3d.baseXY;
@@ -711,7 +632,6 @@ function draw3D() {
   if (bufIndices && bufIndices.length)
     gl.drawElements(gl.TRIANGLES, bufIndices.length, gl.UNSIGNED_SHORT, 0);
 }
-
 (function bind3dControls() {
   let dragging = false, lastX = 0, lastY = 0;
   canvas3d.addEventListener('pointerdown', (e) => {
@@ -742,17 +662,14 @@ function draw3D() {
    ============================================================ */
 const engine = new TomographyEngine();
 const state = {
-  view: '3d',
-  source: 'pinpoint',
-  scanState: 'idle',
-  calib: null,
+  view: '3d', source: 'pinpoint', scanState: 'idle', calib: null,
   sim: { x:0, y:0, sig:0, freq:0, active:true },
   isAndroid: /Android/i.test(navigator.userAgent),
 };
 const UI = {
   freq: document.getElementById('lbl-freq'),
   sig:  document.getElementById('lbl-sig'),
-  alpha: document.getElementById('lbl-alpha'),
+  yaw:  document.getElementById('lbl-yaw'),
   pitch: document.getElementById('lbl-pitch'),
   state: document.getElementById('lbl-state'),
   debug: document.getElementById('lbl-debug'),
@@ -777,7 +694,6 @@ function showHint(msg, ms = 4000) {
   clearTimeout(UI.hint._t);
   UI.hint._t = setTimeout(() => UI.hint.classList.remove('show'), ms);
 }
-
 UI.srcBtn.onclick = () => {
   state.source = state.source === 'pinpoint' ? 'sim' : 'pinpoint';
   UI.srcBtn.textContent = state.source === 'pinpoint' ? 'PINPOINT' : 'SIM';
@@ -806,13 +722,11 @@ UI.zero.onclick = () => {
   UI.stop.textContent = 'СТОП';
   UI.stop.style.background = '';
   if (!ok) {
-    toast('Держите телефон над целью и нажмите ОБНУЛИТЬ ещё раз', 3000);
+    toast('Датчики ещё не получают данные. Подождите и нажмите снова.', 3000);
   } else {
-    showHint('Обнулено. Обходите цель 360° со взмахами.', 4000);
+    showHint('Обнулено. Взмахи = X, наклоны вверх/вниз = Y.', 4000);
   }
-  if (state.source === 'sim') { state.sim.x = 0; state.sim.y = 0; }
 };
-
 window.addEventListener('mousemove', (e) => {
   if (state.source !== 'sim') return;
   const w = window.innerWidth, h = window.innerHeight;
@@ -824,9 +738,7 @@ window.addEventListener('mousemove', (e) => {
 });
 function randn() { return Math.sqrt(-2*Math.log(Math.random()))*Math.cos(2*Math.PI*Math.random()); }
 
-function startCalib(kind) {
-  state.calib = { kind, tEnd: performance.now() + 2500, freqs: [] };
-}
+function startCalib(kind) { state.calib = { kind, tEnd: performance.now() + 2500, freqs: [] }; }
 function finishCalibIfNeeded(now, freq) {
   if (!state.calib) return;
   if (freq > 20) state.calib.freqs.push(freq);
@@ -844,20 +756,15 @@ function finishCalibIfNeeded(now, freq) {
   state.calib = null;
 }
 
-/* ============================================================
-   MAIN LOOP
-   ============================================================ */
 let lastAudio = { rms:0, freq:0 };
 let frameCount = 0;
-
 function tick() {
   const now = performance.now();
   if (audio.running) lastAudio = audio.read();
 
   let sig, freq, coilX = 0, coilY = 0;
   if (state.source === 'pinpoint') {
-    sig = lastAudio.rms;
-    freq = lastAudio.freq;
+    sig = lastAudio.rms; freq = lastAudio.freq;
     [coilX, coilY] = imu.update();
   } else {
     sig = state.sim.sig; freq = state.sim.freq;
@@ -865,7 +772,6 @@ function tick() {
   }
 
   finishCalibIfNeeded(now, freq);
-
   if (state.scanState === 'idle' && sig >= Cfg.NOISE_GATE) {
     state.scanState = 'recording';
     UI.stop.textContent = 'СТОП';
@@ -879,22 +785,18 @@ function tick() {
 
   UI.sig.textContent  = Math.min(100, sig * (state.source === 'pinpoint' ? 500 : 20)).toFixed(0) + ' %';
   UI.freq.textContent = freq.toFixed(0) + ' Hz';
-  UI.alpha.textContent = imu.deg(imu.alphaLP) + '°';
-  UI.pitch.textContent = 'β' + imu.pitchDeg.toFixed(0) + '°';
-  UI.state.textContent = {
-    idle: 'ЖДУ', recording: 'ЗАПИСЬ', frozen: 'СТОП'
-  }[state.scanState] || state.scanState;
+  UI.yaw.textContent  = 'ψ' + imu.deg(imu.psi) + '°';
+  UI.pitch.textContent = 'β' + imu.deg(imu.beta) + '°';
+  UI.state.textContent = { idle:'ЖДУ', recording:'ЗАПИСЬ', frozen:'СТОП' }[state.scanState] || state.scanState;
 
   if ((frameCount++ & 3) === 0) {
     if (state.source === 'pinpoint') {
-      if (!imu.hasData) {
-        UI.debug.textContent = 'НЕТ ДАТЧИКОВ — нажмите ОБНУЛИТЬ, затем разрешите датчики';
-      } else if (!imu.q_ref) {
-        UI.debug.textContent = 'Датчики OK. Держите телефон над целью → ОБНУЛИТЬ';
-      } else {
+      if (!imu.hasData) UI.debug.textContent = 'НЕТ ДАТЧИКОВ — разрешите датчики движения';
+      else if (!imu.q_ref) UI.debug.textContent = 'Готово. Держите телефон над целью → ОБНУЛИТЬ';
+      else {
         UI.debug.textContent =
-          `${imu.magValid ? 'MAG' : 'GYR'} α=${imu.deg(imu.alphaLP)}° ` +
-          `θ=${imu.deg(imu.theta)}° R=${imu.Reff.toFixed(1)}см ` +
+          `${imu.magValid ? 'MAG' : 'GYR'} ` +
+          `θ=${imu.deg(imu.thetaSwing)}° β₀=${imu.deg(imu.beta_ref)}° ` +
           `X=${coilX.toFixed(1)} Y=${coilY.toFixed(1)}`;
       }
     } else {
@@ -902,9 +804,8 @@ function tick() {
     }
   }
 
-  if (state.view === '2d') {
-    render2D();
-  } else {
+  if (state.view === '2d') render2D();
+  else {
     const norm = engine.processForDisplay();
     rebuildMesh(norm);
     draw3D();
@@ -913,11 +814,12 @@ function tick() {
 }
 
 /* ============================================================
-   SETTINGS
+   SETTINGS UI
    ============================================================ */
 const SETTINGS_SPEC = [
   { key:'SHAFT_CM',   label:'Длина штанги (см)', min:20, max:100, step:1,    fmt:v=>v.toFixed(0) },
   { key:'SCAN_SIZE',  label:'Размер сетки (см)', min:15, max:100, step:5,    fmt:v=>v.toFixed(0) },
+  { key:'PITCH_GAIN', label:'Pitch → Y усилитель',min:0.2,max:4,  step:0.1,  fmt:v=>v.toFixed(1) },
   { key:'BODY_HZ',    label:'ФНЧ обхода (Hz)',   min:0.1, max:1,  step:0.05, fmt:v=>v.toFixed(2) },
   { key:'NOISE_GATE', label:'Noise Gate',        min:0,  max:20,  step:0.1,  fmt:v=>v.toFixed(2) },
   { key:'GAIN',       label:'Gain',              min:0.1,max:5,   step:0.05, fmt:v=>v.toFixed(2) },
@@ -926,16 +828,15 @@ const SETTINGS_SPEC = [
   { key:'BLUR',       label:'Smooth (Gauss)',    min:0,  max:3,   step:0.05, fmt:v=>v.toFixed(2) },
 ];
 const CHECKBOX_SPEC = [
-  { key:'INV_X', label:'Инверсия X' },
-  { key:'INV_Y', label:'Инверсия Y' },
-  { key:'YAW_INV_CHECK', label:'Инверсия направления обхода (YAW_INV = -1)' },
+  { key:'INV_X',      label:'Инверсия X' },
+  { key:'INV_Y',      label:'Инверсия Y' },
+  { key:'PITCH_INV',  label:'Pitch вверх = Y− (инверсия)' },
 ];
 const MOUNT_SPEC = [
-  { key: 'up', label: 'Верх' }, { key: 'down', label: 'Низ' },
-  { key: 'left', label: 'Лево' }, { key: 'right', label: 'Право' },
-  { key: 'fwd', label: 'Из экрана' }, { key: 'back', label: 'В экран' },
+  { key:'up', label:'Верх' }, { key:'down', label:'Низ' },
+  { key:'left', label:'Лево' }, { key:'right', label:'Право' },
+  { key:'fwd', label:'Из экрана' }, { key:'back', label:'В экран' },
 ];
-
 function buildSettingsUI() {
   const root = document.getElementById('settings-body');
   root.innerHTML = '';
@@ -956,34 +857,19 @@ function buildSettingsUI() {
   CHECKBOX_SPEC.forEach(spec => {
     const row = document.createElement('div'); row.className = 'row';
     const lab = document.createElement('label'); lab.textContent = spec.label;
-    const inp = document.createElement('input'); inp.type = 'checkbox';
-    if (spec.key === 'YAW_INV_CHECK') {
-      inp.checked = Cfg.YAW_INV === -1;
-      inp.onchange = () => { Cfg.YAW_INV = inp.checked ? -1 : 1; };
-    } else {
-      inp.checked = !!Cfg[spec.key];
-      inp.onchange = () => { Cfg[spec.key] = inp.checked; };
-    }
+    const inp = document.createElement('input'); inp.type = 'checkbox'; inp.checked = !!Cfg[spec.key];
+    inp.onchange = () => { Cfg[spec.key] = inp.checked; };
     row.append(lab, inp); root.appendChild(row);
   });
-  // MOUNT_DIR
-  const mountRow = document.createElement('div');
-  mountRow.className = 'row';
-  mountRow.innerHTML = '<label>Ось катушки в телефоне</label>';
-  const mountSel = document.createElement('select');
-  mountSel.style.cssText = 'flex:1;padding:6px;background:#1f1f2d;color:#ddd;border:1px solid #333;border-radius:4px;';
+  const sel = document.getElementById('mount-sel');
+  sel.innerHTML = '';
   MOUNT_SPEC.forEach(m => {
     const o = document.createElement('option');
     o.value = m.key; o.textContent = m.label;
     if (Cfg.MOUNT_DIR === m.key) o.selected = true;
-    mountSel.appendChild(o);
+    sel.appendChild(o);
   });
-  mountSel.onchange = () => {
-    Cfg.MOUNT_DIR = mountSel.value;
-    imu.reset();  // пересчитать всё
-  };
-  mountRow.appendChild(mountSel);
-  root.appendChild(mountRow);
+  sel.onchange = () => { Cfg.MOUNT_DIR = sel.value; imu.reset(); };
   refreshRanges();
 }
 function refreshRanges() {
@@ -992,7 +878,6 @@ function refreshRanges() {
     `Цветмет: ${Cfg.F_COLOR[0].toFixed(0)}-${Cfg.F_COLOR[1].toFixed(0)} Hz\n` +
     `Фольга:  ${Cfg.F_FOIL[0].toFixed(0)}-${Cfg.F_FOIL[1].toFixed(0)} Hz`;
 }
-
 UI.settings.onclick = () => { buildSettingsUI(); UI.modal.classList.add('open'); };
 document.getElementById('btn-close-modal').onclick = () => { saveCfg(); UI.modal.classList.remove('open'); };
 UI.modal.querySelectorAll('[data-calib]').forEach(b => { b.onclick = () => startCalib(b.dataset.calib); });
@@ -1012,38 +897,32 @@ document.getElementById('btn-export').onclick = () => {
 };
 
 /* ============================================================
-   BOOTSTRAP
+   BOOT
    ============================================================ */
 async function boot() {
   resize2d(); resize3d(); initGL();
-
-  const motionOk = await imu.requestPermission();
-  if (motionOk) {
+  const ok = await imu.requestPermission();
+  if (ok) {
     imu.start();
-    toast('Датчики активны. PINPOINT-режим готов.', 3000);
+    toast('Датчики активны. Держите телефон над целью → ОБНУЛИТЬ.', 4000);
   } else {
     toast('Нет разрешения на датчики — работает SIM.', 4000);
-    state.source = 'sim';
-    UI.srcBtn.textContent = 'SIM';
+    state.source = 'sim'; UI.srcBtn.textContent = 'SIM';
   }
-
   try { await audio.start(); }
   catch (e) { toast('Микрофон недоступен. Проверьте HTTPS.', 4000); }
-
   showHint(
-    'PINPOINT:\n' +
-    '1) Держите телефон НАД целью (катушка в центре)\n' +
-    '2) Нажмите ОБНУЛИТЬ — фиксируется «ноль»\n' +
-    '3) Медленно обходите цель 360° (30–60 сек)\n' +
-    '4) Одновременно делайте обычные взмахи\n' +
-    '5) Магнитометр автоматически убирает дрейф',
+    'PINPOINT v3:\n' +
+    '1) Катушка над целью → ОБНУЛИТЬ\n' +
+    '2) Взмахи влево-вправо → X\n' +
+    '3) Наклоны штанги вверх-вниз → Y\n' +
+    '4) Медленно обходите цель → α (заполняет всё)\n' +
+    '5) Крутите Pitch-усилитель в настройках при необходимости',
     12000
   );
-
   requestAnimationFrame(tick);
 }
 boot();
-
 window.addEventListener('orientationchange', () => {
   setTimeout(() => { resize2d(); resize3d(); }, 300);
 });
