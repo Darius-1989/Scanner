@@ -1,0 +1,940 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Томограф</title>
+<style>
+  :root { --bar: #0d0d14; }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; overflow: hidden; background: #05050a;
+    color: #ddd; font: 13px/1.2 -apple-system, Roboto, sans-serif; user-select: none; }
+  #app { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+  #topbar, #bottombar { background: var(--bar); flex: 0 0 auto; display: flex;
+    align-items: center; padding: 6px 8px; gap: 6px; }
+  #topbar { justify-content: space-around; font-size: 12px; border-bottom: 1px solid #222; }
+  #topbar > span { flex: 1; text-align: center; white-space: nowrap; overflow: hidden; }
+  #content { flex: 1 1 auto; position: relative; overflow: hidden; }
+  #view2d, #view3d { position: absolute; inset: 0; width: 100%; height: 100%; display: block;
+    touch-action: none; }
+  #view2d { background: #000; }
+  #view3d { background: transparent; }
+  #bottombar { border-top: 1px solid #222; justify-content: space-between; }
+  #bottombar button { flex: 1; padding: 10px 4px; font-size: 11px; line-height: 1.1;
+    background: #1a1a24; color: #ddd; border: 1px solid #333; border-radius: 6px;
+    cursor: pointer; font-weight: 600; }
+  #bottombar button:active { background: #2a2a3a; }
+  #bottombar #btn-stop { background: #b02020; border-color: #d04040; }
+  #bottombar #btn-zero { background: #25701f; border-color: #3a9032; }
+  #bottombar #btn-settings { background: #333; }
+
+  #modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.85);
+    z-index: 100; overflow-y: auto; padding: 16px; }
+  #modal.open { display: block; }
+  #modal .sheet { max-width: 520px; margin: 0 auto; background: #14141c; border-radius: 10px;
+    padding: 16px; }
+  #modal h2 { font-size: 16px; margin-bottom: 12px; color: #eee; }
+  #modal .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 12px; }
+  #modal .row label { flex: 0 0 45%; }
+  #modal .row input[type=range] { flex: 1; }
+  #modal .row .val { flex: 0 0 50px; text-align: right; font-variant-numeric: tabular-nums; }
+  #modal .row input[type=checkbox] { flex: 0 0 auto; transform: scale(1.3); }
+  #modal .btn-grid { display: grid; grid-template-columns: repeat(3,1fr); gap: 6px;
+    margin: 10px 0; }
+  #modal .btn-grid button, #modal .full { padding: 10px; background: #1f1f2d;
+    color: #ddd; border: 1px solid #333; border-radius: 6px; font-size: 12px; cursor: pointer; }
+  #modal .full { width: 100%; margin: 6px 0; }
+  #modal .full.red { background: #5a2020; border-color: #833; }
+  #modal .ranges { font-family: ui-monospace, monospace; font-size: 11px; color: #999;
+    white-space: pre-line; margin: 10px 0; }
+  #toast { position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%);
+    background: rgba(30,30,40,.95); color: #fff; padding: 12px 18px; border-radius: 8px;
+    font-size: 13px; max-width: 90vw; text-align: center; z-index: 200;
+    box-shadow: 0 4px 20px rgba(0,0,0,.5); display: none; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="topbar">
+    <span id="lbl-freq">0 Hz</span>
+    <span id="lbl-sig">0 %</span>
+    <span id="lbl-yaw">0°</span>
+    <span id="lbl-state">ЖДУ СИГНАЛ</span>
+  </div>
+  <div id="content">
+    <canvas id="view2d"></canvas>
+    <canvas id="view3d"></canvas>
+  </div>
+  <div id="bottombar">
+    <button id="btn-mode">2D ПОИСК</button>
+    <button id="btn-stop">СТОП</button>
+    <button id="btn-reset">СБРОС (0,0)</button>
+    <button id="btn-zero">ОБНУЛИТЬ<br>ПОЛОЖЕНИЕ</button>
+    <button id="btn-settings">НАСТРОЙКИ</button>
+  </div>
+</div>
+
+<div id="modal">
+  <div class="sheet">
+    <h2>Настройки</h2>
+    <div id="settings-body"></div>
+    <div class="ranges" id="ranges-lbl"></div>
+    <div class="btn-grid">
+      <button data-calib="ferrous">Калибр. ЧЕРМЕТ</button>
+      <button data-calib="color">Калибр. ЦВЕТМЕТ</button>
+      <button data-calib="foil">Калибр. ФОЛЬГА</button>
+    </div>
+    <button class="full" id="btn-3d-reset">Сбросить 3D-вид</button>
+    <button class="full red" id="btn-def">СБРОС НАСТРОЕК НА ДЕФОЛТ</button>
+    <button class="full" id="btn-export">Экспорт .json</button>
+    <button class="full" id="btn-close-modal">Закрыть</button>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+"use strict";
+
+/* ============================================================
+   CONFIG + PALETTE
+   ============================================================ */
+const DEFAULT_CFG = {
+  N: 48, SCAN_SIZE: 50.0, SHAFT_CM: 40.0, AUTO_SCALE: true,
+  HISTORY_MS: 300.0, LATENCY_MS: 40.0, NOISE_GATE: 0.01, GAIN: 1.0,
+  GAMMA: 1.7, SHARPEN: 1.0, BLUR: 1.0, INV_X: false, INV_Y: false,
+  F_FERROUS: [200, 500], F_COLOR: [500, 900], F_FOIL: [900, 2000],
+};
+const Cfg = JSON.parse(JSON.stringify(DEFAULT_CFG));
+(function loadCfg() {
+  try {
+    const s = JSON.parse(localStorage.getItem('tomograf.cfg') || 'null');
+    if (s) Object.assign(Cfg, s);
+  } catch (e) {}
+})();
+function saveCfg() { try { localStorage.setItem('tomograf.cfg', JSON.stringify(Cfg)); } catch(e){} }
+
+function makePalette() {
+  const anchors = [
+    [0.00, [0.26, 0.00, 0.32]],
+    [0.25, [0.22, 0.32, 0.54]],
+    [0.50, [0.12, 0.56, 0.55]],
+    [0.75, [0.36, 0.78, 0.38]],
+    [1.00, [0.99, 0.90, 0.14]],
+  ];
+  const p = new Uint8Array(256 * 3);
+  for (let i = 0; i < 256; i++) {
+    const t = i / 255;
+    for (let j = 0; j < anchors.length - 1; j++) {
+      const [t0, c0] = anchors[j], [t1, c1] = anchors[j + 1];
+      if (t0 <= t && t <= t1) {
+        const f = (t - t0) / Math.max(1e-6, t1 - t0);
+        p[i*3]   = Math.round((c0[0] + f*(c1[0]-c0[0])) * 255);
+        p[i*3+1] = Math.round((c0[1] + f*(c1[1]-c0[1])) * 255);
+        p[i*3+2] = Math.round((c0[2] + f*(c1[2]-c0[2])) * 255);
+        break;
+      }
+    }
+  }
+  return p;
+}
+const PALETTE = makePalette();
+
+/* ============================================================
+   MATH: quat / euler / angles->xy / blur
+   ============================================================ */
+function quatToEulerDeg(x, y, z, w) {
+  const sinr = 2*(w*x + y*z), cosr = 1 - 2*(x*x + y*y);
+  const roll = Math.atan2(sinr, cosr);
+  const sinp = 2*(w*y - z*x);
+  const pitch = Math.abs(sinp) >= 1 ? Math.sign(sinp)*Math.PI/2 : Math.asin(sinp);
+  const siny = 2*(w*z + x*y), cosy = 1 - 2*(y*y + z*z);
+  const yaw = Math.atan2(siny, cosy);
+  return [yaw*180/Math.PI, pitch*180/Math.PI, roll*180/Math.PI];
+}
+function eulerToQuat(alpha, beta, gamma) {
+  // W3C: R = Rz(alpha) * Rx(beta) * Ry(gamma)
+  const a = alpha*Math.PI/180, b = beta*Math.PI/180, g = gamma*Math.PI/180;
+  const c1 = Math.cos(a/2), s1 = Math.sin(a/2);
+  const c2 = Math.cos(b/2), s2 = Math.sin(b/2);
+  const c3 = Math.cos(g/2), s3 = Math.sin(g/2);
+  return [
+    c1*s2*c3 - s1*c2*s3,
+    c1*c2*s3 + s1*s2*c3,
+    c1*s2*s3 + s1*c2*c3,
+    c1*c2*c3 - s1*s2*s3,
+  ];
+}
+function relQuat(refQ, curQ) {
+  const [rx, ry, rz, rw] = refQ;
+  const [cx, cy, cz, cw] = curQ;
+  return [
+    rw*cx - rx*cw - ry*cz + rz*cy,
+    rw*cy + rx*cz - ry*cw - rz*cx,
+    rw*cz - rx*cy + ry*cx - rz*cw,
+    rw*cw + rx*cx + ry*cy + rz*cz,
+  ];
+}
+function anglesToXY(yawDeg, pitchDeg, rollDeg) {
+  const yaw = yawDeg*Math.PI/180, pitch = pitchDeg*Math.PI/180, roll = rollDeg*Math.PI/180;
+  const L = Cfg.SHAFT_CM;
+  const fx = -Math.sin(yaw), fy = -Math.cos(yaw);
+  const rx =  Math.cos(yaw), ry = -Math.sin(yaw);
+  return [
+    L*Math.sin(pitch)*fx + L*Math.sin(roll)*rx,
+    L*Math.sin(pitch)*fy + L*Math.sin(roll)*ry,
+  ];
+}
+function gaussianBlur2D(arr, N, sigma) {
+  if (sigma <= 0.05) return;
+  const r = Math.max(1, Math.floor(3*sigma));
+  const k = new Float32Array(2*r + 1);
+  let ks = 0;
+  for (let i = -r; i <= r; i++) { const v = Math.exp(-i*i/(2*sigma*sigma)); k[i+r] = v; ks += v; }
+  for (let i = 0; i < k.length; i++) k[i] /= ks;
+  const tmp = new Float32Array(N*N);
+  // horizontal
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    let s = 0;
+    for (let t = -r; t <= r; t++) {
+      const ii = Math.min(N-1, Math.max(0, i+t));
+      s += k[t+r]*arr[j*N + ii];
+    }
+    tmp[j*N + i] = s;
+  }
+  // vertical
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    let s = 0;
+    for (let t = -r; t <= r; t++) {
+      const jj = Math.min(N-1, Math.max(0, j+t));
+      s += k[t+r]*tmp[jj*N + i];
+    }
+    arr[j*N + i] = s;
+  }
+}
+
+/* ============================================================
+   ENGINE (порт TomographyEngine)
+   ============================================================ */
+class TomographyEngine {
+  constructor() { this.N = Cfg.N; this.reset(); }
+  reset() {
+    const n = this.N*this.N;
+    this.gridSig  = new Float32Array(n);
+    this.gridAvg  = new Float32Array(n);
+    this.gridHits = new Int32Array(n);
+    this.gridFreq = new Float32Array(n);
+    this.trail    = new Float32Array(n);
+    this.curGx = this.curGy = this.N >> 1;
+  }
+  getGridCoords(cx, cy) {
+    const half = Cfg.AUTO_SCALE ? Cfg.SHAFT_CM*1.1 : Cfg.SCAN_SIZE/2;
+    const nx = (cx + half)/(2*half), ny = (cy + half)/(2*half);
+    return [
+      Math.max(0, Math.min(this.N-1, Math.floor(nx*this.N))),
+      Math.max(0, Math.min(this.N-1, Math.floor(ny*this.N))),
+    ];
+  }
+  _trailDecay() {
+    const t = this.trail; for (let i = 0; i < t.length; i++) t[i] *= 0.985;
+  }
+  _splat(gx, gy, sig, freq) {
+    const N = this.N;
+    if (sig < Cfg.NOISE_GATE) { this._trailDecay(); return false; }
+    this._trailDecay();
+    this.trail[gy*N+gx] = Math.max(this.trail[gy*N+gx], Math.min(1, sig*0.5));
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const nx = gx+dx, ny = gy+dy;
+      if (nx < 0 || nx >= N || ny < 0 || ny >= N) continue;
+      const w = Math.exp(-(dx*dx + dy*dy)/2); if (w < 0.1) continue;
+      const splat = sig*w, idx = ny*N+nx;
+      const prevMax = this.gridSig[idx], n = this.gridHits[idx] + 1;
+      const newAvg = (this.gridAvg[idx]*(n-1) + splat)/n;
+      const newMax = Math.max(prevMax, splat);
+      this.gridSig[idx]  = newMax*0.7 + newAvg*0.3;
+      this.gridAvg[idx]  = newAvg;
+      this.gridHits[idx] = n;
+      if (splat > 0.5*(newMax + 1e-6))
+        this.gridFreq[idx] = this.gridFreq[idx]*0.65 + freq*0.35;
+    }
+    return true;
+  }
+  addSample(signal, freq, yaw, pitch, roll) {
+    const [cx, cy] = anglesToXY(yaw, pitch, roll);
+    const [gx, gy] = this.getGridCoords(Cfg.INV_X ? -cx : cx, Cfg.INV_Y ? -cy : cy);
+    this.curGx = gx; this.curGy = gy;
+    return this._splat(gx, gy, Math.max(0, signal)*Cfg.GAIN, freq);
+  }
+  processForDisplay() {
+    const N = this.N, total = N*N, g = this.gridSig;
+    let mx = 0, mn = Infinity;
+    for (let i = 0; i < total; i++) { const v = g[i]; if (v > mx) mx = v; if (v < mn) mn = v; }
+    if (mx <= 0) return new Float32Array(total);
+    const norm = new Float32Array(total);
+    const rng = mx - mn;
+    for (let i = 0; i < total; i++) norm[i] = rng > 1e-6 ? (g[i] - mn)/rng : 0;
+    if (Cfg.BLUR > 0.05) gaussianBlur2D(norm, N, Cfg.BLUR);
+    const gam = Math.max(0.2, Cfg.GAMMA);
+    for (let i = 0; i < total; i++) norm[i] = Math.pow(Math.max(0, norm[i]), gam);
+    if (Cfg.SHARPEN > 0.05) {
+      const blur = new Float32Array(norm); gaussianBlur2D(blur, N, 1.0);
+      for (let i = 0; i < total; i++)
+        norm[i] = Math.max(0, Math.min(1, norm[i] + Cfg.SHARPEN*(norm[i]-blur[i])));
+    }
+    return norm;
+  }
+  exportJSON() {
+    return {
+      ts: Date.now(), cfg: Cfg, N: this.N,
+      signal: Array.from(this.gridSig), freq: Array.from(this.gridFreq),
+    };
+  }
+}
+
+/* ============================================================
+   AUDIO (Web Audio API — AnalyserNode)
+   ============================================================ */
+const audio = {
+  ctx: null, analyser: null, stream: null,
+  freqBuf: null, timeBuf: null,
+  running: false,
+
+  async start() {
+    if (this.running) return;
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+    });
+    this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = this.ctx.createMediaStreamSource(this.stream);
+    this.analyser = this.ctx.createAnalyser();
+    this.analyser.fftSize = 2048;
+    this.analyser.smoothingTimeConstant = 0;
+    src.connect(this.analyser);
+    this.freqBuf = new Float32Array(this.analyser.frequencyBinCount);
+    this.timeBuf = new Float32Array(this.analyser.fftSize);
+    this.running = true;
+  },
+  stop() {
+    this.running = false;
+    if (this.stream) this.stream.getTracks().forEach(t => t.stop());
+    if (this.ctx) this.ctx.close();
+  },
+  read() {
+    if (!this.running) return { rms: 0, freq: 0 };
+    this.analyser.getFloatFrequencyData(this.freqBuf);
+    this.analyser.getFloatTimeDomainData(this.timeBuf);
+    // RMS
+    let sum = 0;
+    for (let i = 0; i < this.timeBuf.length; i++) sum += this.timeBuf[i]*this.timeBuf[i];
+    const rms = Math.sqrt(sum/this.timeBuf.length);
+    // peak с SNR-порогом
+    const binHz = this.ctx.sampleRate / this.analyser.fftSize;
+    const s = Math.ceil(150/binHz), e = Math.min(Math.floor(2000/binHz), this.freqBuf.length - 1);
+    let pIdx = s, pDb = -Infinity, acc = 0, cnt = 0;
+    for (let i = s; i <= e; i++) {
+      if (this.freqBuf[i] > pDb) { pDb = this.freqBuf[i]; pIdx = i; }
+      acc += this.freqBuf[i]; cnt++;
+    }
+    const floor = acc / Math.max(1, cnt);
+    const snr = pDb - floor;
+    const peakF = (snr > 10 && pDb > -60) ? pIdx*binHz : 0;
+    return { rms, freq: peakF };
+  }
+};
+
+/* ============================================================
+   ORIENTATION (DeviceOrientationEvent + опорный кватернион)
+   ============================================================ */
+const orientation = {
+  supported: typeof DeviceOrientationEvent !== 'undefined',
+  hasData: false,
+  curQuat: [0, 0, 0, 1],
+  refQuat: null,
+  yaw: 0, pitch: 0, roll: 0,
+  // история для latency-компенсации
+  history: [],   // [t_ms, yaw, pitch, roll]
+
+  async requestPermission() {
+    if (!this.supported) return false;
+    if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+      try { return (await DeviceOrientationEvent.requestPermission()) === 'granted'; }
+      catch (e) { return false; }
+    }
+    return true;
+  },
+  start() {
+    window.addEventListener('deviceorientation', (e) => {
+      if (e.alpha === null) return;
+      this.hasData = true;
+      this.curQuat = eulerToQuat(e.alpha, e.beta, e.gamma);
+      if (this.refQuat) {
+        const q = relQuat(this.refQuat, this.curQuat);
+        [this.yaw, this.pitch, this.roll] = quatToEulerDeg(q[0], q[1], q[2], q[3]);
+      } else {
+        [this.yaw, this.pitch, this.roll] = quatToEulerDeg(...this.curQuat);
+      }
+      const t = performance.now();
+      this.history.push([t, this.yaw, this.pitch, this.roll]);
+      const cutoff = t - Cfg.HISTORY_MS;
+      while (this.history.length && this.history[0][0] < cutoff) this.history.shift();
+    });
+  },
+  getAt(t) {
+    const h = this.history;
+    if (!h.length) return [0, 0, 0];
+    if (t <= h[0][0]) return [h[0][1], h[0][2], h[0][3]];
+    if (t >= h[h.length-1][0]) { const l = h[h.length-1]; return [l[1], l[2], l[3]]; }
+    for (let i = 0; i < h.length-1; i++) {
+      const a = h[i], b = h[i+1];
+      if (a[0] <= t && t <= b[0]) {
+        const k = (t - a[0])/Math.max(1e-6, b[0]-a[0]);
+        return [a[1] + k*(b[1]-a[1]), a[2] + k*(b[2]-a[2]), a[3] + k*(b[3]-a[3])];
+      }
+    }
+    return [this.yaw, this.pitch, this.roll];
+  },
+  reset() {
+    this.refQuat = this.curQuat.slice();
+    this.yaw = this.pitch = this.roll = 0;
+    this.history.length = 0;
+  },
+};
+
+/* ============================================================
+   2D VIEW — Canvas 2D
+   ============================================================ */
+const canvas2d = document.getElementById('view2d');
+const ctx2d = canvas2d.getContext('2d');
+const off2d = document.createElement('canvas');
+const off2dCtx = off2d.getContext('2d');
+let dpr = Math.max(1, window.devicePixelRatio || 1);
+
+function resize2d() {
+  const r = canvas2d.getBoundingClientRect();
+  canvas2d.width  = Math.max(1, Math.round(r.width  * dpr));
+  canvas2d.height = Math.max(1, Math.round(r.height * dpr));
+}
+window.addEventListener('resize', resize2d);
+
+function render2D() {
+  const N = engine.N;
+  off2d.width = N; off2d.height = N;
+  const img = off2dCtx.createImageData(N, N);
+  const d = img.data;
+  const tArr = engine.trail, fArr = engine.gridFreq;
+  for (let idx = 0; idx < N*N; idx++) {
+    const t = tArr[idx];
+    const pi = Math.min(255, Math.max(0, Math.round(t*255)));
+    let r = PALETTE[pi*3], g = PALETTE[pi*3+1], b = PALETTE[pi*3+2];
+    const f = fArr[idx];
+    if (t > 0.1) {
+      if (f >= Cfg.F_FERROUS[0] && f <= Cfg.F_FERROUS[1]) {
+        r = r*0.4 + 60*0.6; g = g*0.4 + 100*0.6; b = b*0.4 + 255*0.6;
+      } else if (f >= Cfg.F_COLOR[0] && f <= Cfg.F_COLOR[1]) {
+        r = r*0.4 + 60*0.6; g = g*0.4 + 255*0.6; b = b*0.4 + 80*0.6;
+      } else if (f >= Cfg.F_FOIL[0] && f <= Cfg.F_FOIL[1]) {
+        r = r*0.4 + 255*0.6; g = g*0.4 + 90*0.6; b = b*0.4 + 60*0.6;
+      }
+    }
+    d[idx*4]   = r; d[idx*4+1] = g; d[idx*4+2] = b;
+    d[idx*4+3] = Math.min(255, Math.round(t*255));
+  }
+  if (engine.curGx >= 0 && engine.curGx < N && engine.curGy >= 0 && engine.curGy < N) {
+    const di = (engine.curGy*N + engine.curGx)*4;
+    d[di] = d[di+1] = d[di+2] = d[di+3] = 255;
+  }
+  off2dCtx.putImageData(img, 0, 0);
+  ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx2d.clearRect(0, 0, canvas2d.width/dpr, canvas2d.height/dpr);
+  const W = canvas2d.width/dpr, H = canvas2d.height/dpr;
+  const side = Math.min(W, H);
+  ctx2d.imageSmoothingEnabled = true;
+  ctx2d.drawImage(off2d, (W-side)/2, (H-side)/2, side, side);
+}
+
+/* ============================================================
+   3D VIEW — WebGL (текстурированный heightmap)
+   ============================================================ */
+const canvas3d = document.getElementById('view3d');
+const gl = canvas3d.getContext('webgl', { antialias: true, alpha: true });
+let glProg, glAPos, glAUV, glUTex, glVbo, glIbo, glTex;
+const view3d = {
+  rotX: -60, rotY: 30, zoom: 1.0,
+  baseXY: null, uv: null, tris: null, triCentersX: null,
+  lastTouch: null,
+};
+
+function initGL() {
+  const vsSrc = `attribute vec2 aPos; attribute vec2 aUV; varying vec2 vUV;
+    void main(){ gl_Position = vec4(aPos, 0.0, 1.0); vUV = aUV; }`;
+  const fsSrc = `precision mediump float; varying vec2 vUV; uniform sampler2D uTex;
+    void main(){ gl_FragColor = texture2D(uTex, vUV); }`;
+  const vs = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(vs, vsSrc); gl.compileShader(vs);
+  const fs = gl.createShader(gl.FRAGMENT_SHADER); gl.shaderSource(fs, fsSrc); gl.compileShader(fs);
+  glProg = gl.createProgram();
+  gl.attachShader(glProg, vs); gl.attachShader(glProg, fs); gl.linkProgram(glProg);
+  if (!gl.getProgramParameter(glProg, gl.LINK_STATUS))
+    console.error('GL link:', gl.getProgramInfoLog(glProg));
+  gl.useProgram(glProg);
+  glAPos = gl.getAttribLocation(glProg, 'aPos');
+  glAUV  = gl.getAttribLocation(glProg, 'aUV');
+  glUTex = gl.getUniformLocation(glProg, 'uTex');
+  glVbo = gl.createBuffer();
+  glIbo = gl.createBuffer();
+  glTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, glTex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.clearColor(0, 0, 0, 0);
+  gl.disable(gl.CULL_FACE);
+
+  // Прекэш геометрии
+  const N = Cfg.N;
+  const cell = Cfg.SCAN_SIZE / Math.max(1, N-1);
+  const half = Cfg.SCAN_SIZE / 2;
+  view3d.baseXY = new Float32Array(N*N*2);
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const k = j*N + i;
+    view3d.baseXY[k*2]   = i*cell - half;
+    view3d.baseXY[k*2+1] = j*cell - half;
+  }
+  view3d.uv = new Float32Array(N*N*2);
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const k = j*N + i;
+    view3d.uv[k*2]   = i / (N-1);
+    view3d.uv[k*2+1] = j / (N-1);
+  }
+  const tris = [];
+  for (let j = 0; j < N-1; j++) for (let i = 0; i < N-1; i++) {
+    const v00 = j*N+i, v10 = j*N+(i+1), v01 = (j+1)*N+i, v11 = (j+1)*N+(i+1);
+    tris.push(v00, v10, v11, v00, v11, v01);
+  }
+  view3d.tris = new Uint16Array(tris);
+}
+
+let bufVerts = null, bufIndices = null;
+function rebuildMesh(norm) {
+  const N = Cfg.N;
+  const canvasH = canvas3d.height / dpr, canvasW = canvas3d.width / dpr;
+  const halfW = canvasW / 2, halfH = canvasH / 2;
+  const scale = (Math.min(canvasW, canvasH) / Cfg.SCAN_SIZE) * 0.8 * view3d.zoom;
+  const zscale = Cfg.SCAN_SIZE * 0.4;
+
+  const z = new Float32Array(N*N);
+  for (let k = 0; k < N*N; k++) z[k] = norm[k] * zscale;
+
+  const rx = view3d.rotX * Math.PI/180, ry = view3d.rotY * Math.PI/180;
+  const cx = Math.cos(rx), sx = Math.sin(rx), cy = Math.cos(ry), sy = Math.sin(ry);
+
+  const bx = view3d.baseXY;
+  const px = new Float32Array(N*N), py = new Float32Array(N*N), pz = new Float32Array(N*N);
+  const camDist = 150;
+  for (let k = 0; k < N*N; k++) {
+    const x = bx[k*2], y = bx[k*2+1], zk = z[k];
+    const x1 = x*cy + zk*sy;
+    const z1 = -x*sy + zk*cy;
+    const y2 = y*cx - z1*sx;
+    const z2 = y*sx + z1*cx;
+    const zs = Math.max(camDist - z2, 10);
+    const persp = camDist / zs;
+    px[k] = x1*scale*persp;
+    py[k] = y2*scale*persp;
+    pz[k] = z2;
+  }
+
+  // Вершины (x,y,u,v) в NDC. bufVerts -> [x,y,u,v]*N*N
+  if (!bufVerts || bufVerts.length !== N*N*4) bufVerts = new Float32Array(N*N*4);
+  const uv = view3d.uv;
+  for (let k = 0; k < N*N; k++) {
+    bufVerts[k*4]   = px[k] / halfW;
+    bufVerts[k*4+1] = py[k] / halfH;
+    bufVerts[k*4+2] = uv[k*2];
+    bufVerts[k*4+3] = uv[k*2+1];
+  }
+
+  // Сортировка треугольников по глубине (по среднему z)
+  const nTri = N*N - 2*N + 1; // (N-1)*(N-1) но треугольников в 2 раза больше
+  const triCount = (N-1)*(N-1)*2;
+  const order = new Uint32Array(triCount);
+  const depths = new Float32Array(triCount);
+  const tris = view3d.tris;
+  for (let t = 0; t < triCount; t++) {
+    const a = tris[t*3], b = tris[t*3+1], c = tris[t*3+2];
+    depths[t] = (pz[a] + pz[b] + pz[c]) / 3;
+    order[t] = t;
+  }
+  // сортировка — вставляем через Float32Array.map+sort: простая стабильность
+  const arr = Array.from(order).sort((i, j) => depths[i] - depths[j]);
+  if (!bufIndices || bufIndices.length !== triCount*3) bufIndices = new Uint16Array(triCount*3);
+  for (let t = 0; t < triCount; t++) {
+    const ti = arr[t]*3;
+    bufIndices[t*3]   = tris[ti];
+    bufIndices[t*3+1] = tris[ti+1];
+    bufIndices[t*3+2] = tris[ti+2];
+  }
+
+  // Текстура
+  const texData = new Uint8Array(N*N*3);
+  for (let k = 0; k < N*N; k++) {
+    const pi = Math.min(255, Math.max(0, Math.round(norm[k]*255)));
+    texData[k*3]   = PALETTE[pi*3];
+    texData[k*3+1] = PALETTE[pi*3+1];
+    texData[k*3+2] = PALETTE[pi*3+2];
+  }
+  gl.bindTexture(gl.TEXTURE_2D, glTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, N, N, 0, gl.RGB, gl.UNSIGNED_BYTE, texData);
+
+  // Аплоад в GPU
+  gl.bindBuffer(gl.ARRAY_BUFFER, glVbo);
+  gl.bufferData(gl.ARRAY_BUFFER, bufVerts, gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, glIbo);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, bufIndices, gl.DYNAMIC_DRAW);
+}
+
+function draw3D() {
+  const W = canvas3d.width, H = canvas3d.height;
+  gl.viewport(0, 0, W, H);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+
+  gl.useProgram(glProg);
+  gl.bindBuffer(gl.ARRAY_BUFFER, glVbo);
+  gl.enableVertexAttribArray(glAPos);
+  gl.vertexAttribPointer(glAPos, 2, gl.FLOAT, false, 16, 0);
+  gl.enableVertexAttribArray(glAUV);
+  gl.vertexAttribPointer(glAUV, 2, gl.FLOAT, false, 16, 8);
+
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, glIbo);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, glTex);
+  gl.uniform1i(glUTex, 0);
+  const idxCount = bufIndices ? bufIndices.length : 0;
+  if (idxCount) gl.drawElements(gl.TRIANGLES, idxCount, gl.UNSIGNED_SHORT, 0);
+}
+
+function resize3d() {
+  const r = canvas3d.getBoundingClientRect();
+  canvas3d.width  = Math.max(1, Math.round(r.width  * dpr));
+  canvas3d.height = Math.max(1, Math.round(r.height * dpr));
+}
+window.addEventListener('resize', resize3d);
+
+// 3D-контролы: drag-rotate, wheel-zoom, double-click-reset
+(function bind3dControls() {
+  let dragging = false, lastX = 0, lastY = 0;
+  const dbl = () => { view3d.rotX = -60; view3d.rotY = 30; view3d.zoom = 1; };
+  canvas3d.addEventListener('pointerdown', (e) => {
+    if (canvas3d.style.display === 'none') return;
+    dragging = true; lastX = e.clientX; lastY = e.clientY;
+    canvas3d.setPointerCapture(e.pointerId);
+  });
+  canvas3d.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    view3d.rotY += (e.clientX - lastX) * 0.4;
+    view3d.rotX -= (e.clientY - lastY) * 0.4;
+    view3d.rotX = Math.max(-89, Math.min(89, view3d.rotX));
+    lastX = e.clientX; lastY = e.clientY;
+  });
+  canvas3d.addEventListener('pointerup', (e) => {
+    dragging = false;
+    try { canvas3d.releasePointerCapture(e.pointerId); } catch(_) {}
+  });
+  canvas3d.addEventListener('dblclick', dbl);
+  canvas3d.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    view3d.zoom *= e.deltaY < 0 ? 1.15 : 0.87;
+    view3d.zoom = Math.max(0.3, Math.min(10, view3d.zoom));
+  }, { passive: false });
+})();
+
+/* ============================================================
+   STATE + MAIN LOOP
+   ============================================================ */
+const engine = new TomographyEngine();
+const state = {
+  mode: '3d',
+  scanState: 'idle',
+  sim: { x: 0, y: 0, yaw: 0, sig: 0, freq: 0, active: true },
+  calib: null,     // {kind, tEnd, freqs:[]}
+  isAndroid: /Android/i.test(navigator.userAgent),
+};
+
+const UI = {
+  freq: document.getElementById('lbl-freq'),
+  sig:  document.getElementById('lbl-sig'),
+  yaw:  document.getElementById('lbl-yaw'),
+  state: document.getElementById('lbl-state'),
+  mode: document.getElementById('btn-mode'),
+  stop: document.getElementById('btn-stop'),
+  reset: document.getElementById('btn-reset'),
+  zero: document.getElementById('btn-zero'),
+  settings: document.getElementById('btn-settings'),
+  modal: document.getElementById('modal'),
+  toast: document.getElementById('toast'),
+};
+
+function toast(msg, ms = 3000) {
+  UI.toast.textContent = msg;
+  UI.toast.style.display = 'block';
+  clearTimeout(UI.toast._t);
+  UI.toast._t = setTimeout(() => UI.toast.style.display = 'none', ms);
+}
+
+UI.mode.onclick = () => {
+  state.mode = state.mode === '2d' ? '3d' : '2d';
+  UI.mode.textContent = state.mode === '2d' ? '3D ТОМОГРАФ' : '2D ПОИСК';
+  const is2d = state.mode === '2d';
+  canvas2d.style.display = is2d ? 'block' : 'none';
+  canvas3d.style.display = is2d ? 'none' : 'block';
+};
+UI.stop.onclick = () => {
+  if (state.scanState === 'recording') {
+    state.scanState = 'frozen';
+    UI.stop.textContent = 'ЗАМОРОЖЕНО';
+    UI.stop.style.background = '#333';
+  }
+};
+UI.reset.onclick = () => {
+  engine.reset();
+  state.calib = null;
+  state.scanState = 'idle';
+  UI.stop.textContent = 'СТОП';
+  UI.stop.style.background = '';
+};
+UI.zero.onclick = async () => {
+  if (!orientation.hasData && state.isAndroid) {
+    toast('Нет данных ориентации. Проверьте разрешение датчика.');
+    return;
+  }
+  orientation.reset();
+  engine.reset();
+  state.sim.yaw = 0; state.sim.x = 0; state.sim.y = 0;
+  toast('Положение обнулено.\nКатушка параллельна земле.');
+};
+
+// PC-симуляция
+window.addEventListener('mousemove', (e) => {
+  if (state.isAndroid) return;
+  const w = window.innerWidth, h = window.innerHeight;
+  state.sim.x = (e.clientX/w - 0.5) * Cfg.SCAN_SIZE;
+  state.sim.y = (0.5 - e.clientY/h) * Cfg.SCAN_SIZE;
+  state.sim.yaw = (e.clientX/w) * 360 - 180;
+  if (!state.sim.active) return;
+  const d = Math.hypot(state.sim.x, state.sim.y);
+  state.sim.sig  = Math.max(0, Math.exp(-(d*d)/(2*15*15))*8 + 0.1*randn());
+  state.sim.freq = Math.max(50, 400 + 600*Math.exp(-(d*d)/(2*20*20)) + 2*randn());
+});
+function randn() { return Math.sqrt(-2*Math.log(Math.random()))*Math.cos(2*Math.PI*Math.random()); }
+
+// Калибровка
+function startCalib(kind) {
+  state.calib = { kind, tEnd: performance.now() + 2500, freqs: [] };
+  UI.state.textContent = 'КАЛИБР ' + kind.toUpperCase() + '...';
+}
+function finishCalibIfNeeded(now, freq) {
+  if (!state.calib) return;
+  if (freq > 20) state.calib.freqs.push(freq);
+  if (now < state.calib.tEnd) return;
+  const arr = state.calib.freqs.slice().sort((a, b) => a - b);
+  if (arr.length >= 5) {
+    const lo = arr[Math.floor(arr.length*0.1)], hi = arr[Math.floor(arr.length*0.9)];
+    const [l, h] = [lo, hi > lo ? hi : lo + 30];
+    if (state.calib.kind === 'ferrous') Cfg.F_FERROUS = [l, h];
+    else if (state.calib.kind === 'color') Cfg.F_COLOR = [l, h];
+    else Cfg.F_FOIL = [l, h];
+    toast(`Калибровка ${state.calib.kind}: ${l.toFixed(0)}–${h.toFixed(0)} Hz`);
+    saveCfg();
+    refreshRanges();
+  } else {
+    toast('Мало сигнала для калибровки');
+  }
+  state.calib = null;
+}
+
+// Основной цикл
+let lastAudio = { rms: 0, freq: 0 };
+function tick() {
+  const now = performance.now();
+  if (audio.running) lastAudio = audio.read();
+
+  // Определяем источник сигнала и ориентации
+  let sig, freq, yawEff, pitchEff, rollEff;
+  if (state.isAndroid && (orientation.hasData || audio.running)) {
+    sig = lastAudio.rms; freq = lastAudio.freq;
+    const lookT = now - Cfg.LATENCY_MS;
+    [yawEff, pitchEff, rollEff] = orientation.getAt(lookT);
+  } else {
+    // PC-симуляция
+    if (state.sim.active) { sig = state.sim.sig; freq = state.sim.freq; }
+    else { sig = lastAudio.rms * 20; freq = lastAudio.freq; }
+    yawEff = state.sim.yaw; pitchEff = 0; rollEff = 0;
+  }
+
+  finishCalibIfNeeded(now, freq);
+
+  // Автозапуск записи
+  if (state.scanState === 'idle' && sig >= Cfg.NOISE_GATE) {
+    state.scanState = 'recording';
+    UI.stop.textContent = 'СТОП';
+    UI.stop.style.background = '';
+  }
+
+  // Запись
+  if (state.scanState === 'recording') {
+    if (state.isAndroid) {
+      engine.addSample(sig, freq, yawEff, pitchEff, rollEff);
+    } else {
+      // Симуляция: используем sim.x/sim.y напрямую (как в Python)
+      const cx = state.sim.x * (Cfg.INV_X ? -1 : 1);
+      const cy = state.sim.y * (Cfg.INV_Y ? -1 : 1);
+      const [gx, gy] = engine.getGridCoords(cx, cy);
+      engine.curGx = gx; engine.curGy = gy;
+      if (0 <= gx && gx < engine.N && 0 <= gy && gy < engine.N) {
+        const sigV = Math.max(0, sig) * Cfg.GAIN;
+        if (sigV >= Cfg.NOISE_GATE) engine._splat(gx, gy, sigV, freq);
+      }
+    }
+  } else if (state.scanState !== 'frozen') {
+    engine._trailDecay();
+  }
+
+  // UI-индикаторы
+  UI.sig.textContent  = Math.min(100, sig * (state.isAndroid ? 500 : 20)).toFixed(0) + ' %';
+  UI.freq.textContent = freq.toFixed(0) + ' Hz';
+  UI.yaw.textContent  = yawEff.toFixed(0) + '°';
+  UI.state.textContent = {
+    idle: 'ЖДУ СИГНАЛ', recording: 'СКАНИРОВАНИЕ', frozen: 'ЗАМОРОЖЕНО'
+  }[state.scanState] || state.scanState;
+
+  // Рендер
+  const is2d = state.mode === '2d';
+  if (is2d) {
+    render2D();
+  } else {
+    const norm = engine.processForDisplay();
+    rebuildMesh(norm);
+    draw3D();
+  }
+
+  requestAnimationFrame(tick);
+}
+
+/* ============================================================
+   SETTINGS UI
+   ============================================================ */
+const SETTINGS_SPEC = [
+  { key: 'SHAFT_CM',   label: 'Длина штанги (см)', min: 20, max: 100, step: 1,    fmt: v => v.toFixed(0) },
+  { key: 'LATENCY_MS', label: 'Audio Latency (ms)', min: 0, max: 150, step: 1,    fmt: v => v.toFixed(0) },
+  { key: 'NOISE_GATE', label: 'Noise Gate',        min: 0, max: 20,  step: 0.1,  fmt: v => v.toFixed(2) },
+  { key: 'GAIN',       label: 'Gain',              min: 0.1, max: 5, step: 0.05, fmt: v => v.toFixed(2) },
+  { key: 'GAMMA',      label: 'Sharpness (Gamma)', min: 1, max: 3,   step: 0.05, fmt: v => v.toFixed(2) },
+  { key: 'SHARPEN',    label: 'Unsharp Mask',      min: 0, max: 3,   step: 0.05, fmt: v => v.toFixed(2) },
+  { key: 'BLUR',       label: 'Smoothing (Gauss)', min: 0, max: 3,   step: 0.05, fmt: v => v.toFixed(2) },
+];
+const CHECKBOX_SPEC = [
+  { key: 'AUTO_SCALE', label: 'Авто-масштаб' },
+  { key: 'INV_X',      label: 'Инверсия X' },
+  { key: 'INV_Y',      label: 'Инверсия Y' },
+];
+
+function buildSettingsUI() {
+  const root = document.getElementById('settings-body');
+  root.innerHTML = '';
+  SETTINGS_SPEC.forEach(spec => {
+    const row = document.createElement('div'); row.className = 'row';
+    const lab = document.createElement('label'); lab.textContent = spec.label;
+    const inp = document.createElement('input');
+    inp.type = 'range'; inp.min = spec.min; inp.max = spec.max; inp.step = spec.step;
+    inp.value = Cfg[spec.key];
+    const val = document.createElement('span'); val.className = 'val';
+    val.textContent = spec.fmt(Cfg[spec.key]);
+    inp.oninput = () => {
+      Cfg[spec.key] = parseFloat(inp.value);
+      val.textContent = spec.fmt(Cfg[spec.key]);
+    };
+    row.append(lab, inp, val); root.appendChild(row);
+  });
+  CHECKBOX_SPEC.forEach(spec => {
+    const row = document.createElement('div'); row.className = 'row';
+    const lab = document.createElement('label'); lab.textContent = spec.label;
+    const inp = document.createElement('input'); inp.type = 'checkbox'; inp.checked = !!Cfg[spec.key];
+    inp.onchange = () => { Cfg[spec.key] = inp.checked; };
+    row.append(lab, inp); root.appendChild(row);
+  });
+  refreshRanges();
+}
+function refreshRanges() {
+  document.getElementById('ranges-lbl').textContent =
+    `Чермет:  ${Cfg.F_FERROUS[0].toFixed(0)}-${Cfg.F_FERROUS[1].toFixed(0)} Hz\n` +
+    `Цветмет: ${Cfg.F_COLOR[0].toFixed(0)}-${Cfg.F_COLOR[1].toFixed(0)} Hz\n` +
+    `Фольга:  ${Cfg.F_FOIL[0].toFixed(0)}-${Cfg.F_FOIL[1].toFixed(0)} Hz`;
+}
+
+UI.settings.onclick = () => { buildSettingsUI(); UI.modal.classList.add('open'); };
+document.getElementById('btn-close-modal').onclick = () => {
+  saveCfg(); UI.modal.classList.remove('open');
+};
+UI.modal.querySelectorAll('[data-calib]').forEach(b => {
+  b.onclick = () => startCalib(b.dataset.calib);
+});
+document.getElementById('btn-def').onclick = () => {
+  Object.assign(Cfg, JSON.parse(JSON.stringify(DEFAULT_CFG)));
+  saveCfg();
+  toast('Настройки сброшены');
+  buildSettingsUI();
+};
+document.getElementById('btn-3d-reset').onclick = () => {
+  view3d.rotX = -60; view3d.rotY = 30; view3d.zoom = 1;
+};
+document.getElementById('btn-export').onclick = () => {
+  const data = engine.exportJSON();
+  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `tomogram_${Date.now()}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  toast('Экспортировано');
+};
+
+/* ============================================================
+   BOOTSTRAP
+   ============================================================ */
+async function boot() {
+  // Канвасы
+  resize2d(); resize3d();
+  initGL();
+  canvas2d.style.display = 'none';
+
+  // Audio (с запросом разрешения)
+  try {
+    await audio.start();
+  } catch (e) {
+    toast('Микрофон недоступен. Проверьте HTTPS и разрешение.');
+  }
+
+  // Orientation (iOS — только по user gesture)
+  if (orientation.supported) {
+    const granted = await orientation.requestPermission();
+    if (granted) {
+      orientation.start();
+      toast('Датчик ориентации активен. Нажмите «ОБНУЛИТЬ ПОЛОЖЕНИЕ», когда катушка параллельна земле.', 6000);
+    } else {
+      toast('Датчик ориентации недоступен. Работает только симуляция мышью.');
+    }
+  }
+
+  requestAnimationFrame(tick);
+}
+boot();
+
+// Страховка: переинициализация при смене ориентации экрана
+window.addEventListener('orientationchange', () => {
+  setTimeout(() => { resize2d(); resize3d(); }, 300);
+});
+</script>
+</body>
+</html>
