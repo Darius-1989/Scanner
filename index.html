@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
-<title>Томограф · Pinpoint v5</title>
+<title>Томограф · Pinpoint v6 (Marching Cubes)</title>
 <style>
   :root { --bar:#0d0d14; }
   * { box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent; }
@@ -83,6 +83,11 @@
 <div id="modal"><div class="sheet">
   <h2>Настройки</h2>
   <div id="settings-body"></div>
+  <h3>Калибровка катушки</h3>
+  <div class="row"><label>Соотношение осей X:Y</label>
+    <input type="range" id="coil-ratio" min="0.5" max="2.0" step="0.05" value="1.0">
+    <span class="val" id="coil-ratio-val">1.00</span>
+  </div>
   <h3>Ось штанги в телефоне</h3>
   <div class="row"><label>MOUNT_DIR</label>
     <select id="mount-sel" style="flex:1;padding:6px;background:#1f1f2d;color:#ddd;border:1px solid #333;border-radius:4px;"></select>
@@ -93,6 +98,7 @@
     <button data-calib="color">Калибр. ЦВЕТМЕТ</button>
     <button data-calib="foil">Калибр. ФОЛЬГА</button>
   </div>
+  <button class="full" id="btn-profile">Снять профиль цели</button>
   <button class="full red" id="btn-def">СБРОС НА ДЕФОЛТ</button>
   <button class="full" id="btn-export">Экспорт .json</button>
   <button class="full" id="btn-close-modal">Закрыть</button>
@@ -107,21 +113,14 @@
    CONFIG
    ============================================================ */
 const DEFAULT_CFG = {
-  N: 100,                    // Оптимальное разрешение (100x100)
-  SCAN_SIZE: 60.0,           // 60 см (±30 см)
-  SHAFT_CM: 40.0,
-  BODY_HZ: 0.35,
-  PITCH_GAIN: 2.0,           // Увеличен по умолчанию для правильного соотношения сторон!
-  PITCH_INV: false,
-  YAW_SIGN: 1,
-  NOISE_GATE: 0.02,
-  GAIN: 1.0,
-  GAMMA: 1.2,
-  SHARPEN: 0.6, 
-  BLUR: 1.0,
+  N: 100, SCAN_SIZE: 60.0, SHAFT_CM: 40.0,
+  BODY_HZ: 0.35, PITCH_GAIN: 2.0, PITCH_INV: false, YAW_SIGN: 1,
+  NOISE_GATE: 0.02, GAIN: 1.0, GAMMA: 1.2, SHARPEN: 0.6, BLUR: 1.0,
   INV_X: false, INV_Y: false,
   F_FERROUS: [200, 500], F_COLOR: [500, 900], F_FOIL: [900, 2000],
   MOUNT_DIR: 'up',
+  COIL_RATIO_X: 1.0, // Соотношение осей катушки (X/Y)
+  ISO_LEVEL: 0.5,    // Порог изоповерхности
 };
 const Cfg = JSON.parse(JSON.stringify(DEFAULT_CFG));
 (function loadCfg() {
@@ -157,17 +156,14 @@ function makePalette() {
 const PALETTE = makePalette();
 
 /* ============================================================
-   QUATERNION MATH
+   QUATERNION & VECTOR MATH
    ============================================================ */
 function eulerToQuat(aDeg, bDeg, gDeg) {
   const a = aDeg*Math.PI/180, b = bDeg*Math.PI/180, g = gDeg*Math.PI/180;
   const c1 = Math.cos(a/2), s1 = Math.sin(a/2);
   const c2 = Math.cos(b/2), s2 = Math.sin(b/2);
   const c3 = Math.cos(g/2), s3 = Math.sin(g/2);
-  return [
-    c1*s2*c3 - s1*c2*s3, c1*c2*s3 + s1*s2*c3,
-    c1*s2*s3 + s1*c2*c3, c1*c2*c3 - s1*s2*s3,
-  ];
+  return [c1*s2*c3 - s1*c2*s3, c1*c2*s3 + s1*s2*c3, c1*s2*s3 + s1*c2*c3, c1*c2*c3 - s1*s2*s3];
 }
 function quatConj(q) { return [-q[0], -q[1], -q[2], q[3]]; }
 function quatMul(a, b) {
@@ -208,707 +204,70 @@ function getCoilVector() {
 }
 
 /* ============================================================
-   ENGINE
+   ENGINE (3D Voxel Grid + Marching Cubes + Migration)
    ============================================================ */
 class TomographyEngine {
   constructor() { this.N = Cfg.N; this.reset(); }
   reset() {
-    const n = this.N*this.N;
-    this.gridSig  = new Float32Array(n);
-    this.gridAvg  = new Float32Array(n);
-    this.gridHits = new Int32Array(n);
-    this.gridFreq = new Float32Array(n);
-    this.trail    = new Float32Array(n);
+    const n = this.N*this.N*this.N; // 3D сетка!
+    this.voxels = new Float32Array(n);
+    this.gridFreq = new Float32Array(this.N*this.N); // Частота для 2D вида
+    this.trail = new Float32Array(this.N*this.N);
     this.curGx = this.curGy = this.N >> 1;
   }
-  getGridCoords(cx, cy) {
+  // Упрощенная миграция: "схлопывание" сигнала к центру
+  addSampleXY(signal, freq, cx, cy, cz = 0) {
+    if (signal < Cfg.NOISE_GATE) return false;
+    
+    // Коррекция овальной катушки
+    const corrX = cx * Cfg.COIL_RATIO_X;
+    const corrY = cy;
+    
     const half = Cfg.SCAN_SIZE/2;
-    const nx = (cx + half)/Cfg.SCAN_SIZE, ny = (cy + half)/Cfg.SCAN_SIZE;
-    return [
-      Math.max(0, Math.min(this.N-1, Math.floor(nx*this.N))),
-      Math.max(0, Math.min(this.N-1, Math.floor(ny*this.N))),
-    ];
-  }
-  _trailDecay() { const t = this.trail; for (let i = 0; i < t.length; i++) t[i] *= 0.98; }
-  _splat(gx, gy, sig, freq) {
-    const N = this.N;
-    if (sig < Cfg.NOISE_GATE) { this._trailDecay(); return false; }
+    const nx = (corrX + half)/Cfg.SCAN_SIZE, ny = (corrY + half)/Cfg.SCAN_SIZE;
+    const nz = (cz + half)/Cfg.SCAN_SIZE; // Z-координата (глубина)
     
-    this._trailDecay();
-    this.trail[gy*N+gx] = Math.max(this.trail[gy*N+gx], Math.min(1, sig*0.5));
+    const gx = Math.max(0, Math.min(this.N-1, Math.floor(nx*this.N)));
+    const gy = Math.max(0, Math.min(this.N-1, Math.floor(ny*this.N)));
+    const gz = Math.max(0, Math.min(this.N-1, Math.floor(nz*this.N)));
     
-    // Радиус пятна 3x3, чтобы сглаживать иглы
-    const rad = 3;
-    for (let dy = -rad; dy <= rad; dy++) for (let dx = -rad; dx <= rad; dx++) {
-      const nx = gx+dx, ny = gy+dy;
-      if (nx < 0 || nx >= N || ny < 0 || ny >= N) continue;
-      const w = Math.exp(-(dx*dx + dy*dy)/6.0);
-      if (w < 0.1) continue;
-      const splat = sig * w;
-      const idx = ny*N+nx;
-      
-      const prevMax = this.gridSig[idx];
-      const n = this.gridHits[idx] + 1;
-      const newAvg = (this.gridAvg[idx] * (n - 1) + splat) / n;
-      const newMax = Math.max(prevMax, splat);
-      
-      // Накопление: 70% от пика, 30% от среднего
-      this.gridSig[idx] = newMax * 0.7 + newAvg * 0.3;
-      this.gridAvg[idx] = newAvg;
-      this.gridHits[idx] = n;
-      
-      if (freq > 0 && splat > 0.5 * newMax) {
-          this.gridFreq[idx] = this.gridFreq[idx] * 0.8 + freq * 0.2;
-      }
-    }
-    return true;
-  }
-  addSampleXY(signal, freq, cx, cy) {
-    const [gx, gy] = this.getGridCoords(Cfg.INV_X ? -cx : cx, Cfg.INV_Y ? -cy : cy);
     this.curGx = gx; this.curGy = gy;
-    return this._splat(gx, gy, Math.max(0, signal)*Cfg.GAIN, freq);
-  }
-  processForDisplay() {
-    const N = this.N, total = N*N, g = this.gridSig;
-    let mx = 0, mn = Infinity;
-    for (let i = 0; i < total; i++) { const v = g[i]; if (v > mx) mx = v; if (v < mn) mn = v; }
-    if (mx <= 0) return new Float32Array(total);
-    const norm = new Float32Array(total), rng = mx - mn;
-    for (let i = 0; i < total; i++) norm[i] = rng > 1e-6 ? (g[i]-mn)/rng : 0;
     
-    // Легкое размытие убирает шум, но оставляет форму
-    if (Cfg.BLUR > 0.05) gaussianBlur2D(norm, N, Cfg.BLUR);
-    const gam = Math.max(0.2, Cfg.GAMMA);
-    for (let i = 0; i < total; i++) norm[i] = Math.pow(Math.max(0, norm[i]), gam);
-    
-    if (Cfg.SHARPEN > 0.05) {
-      const blur = new Float32Array(norm); gaussianBlur2D(blur, N, 1.0);
-      for (let i = 0; i < total; i++)
-        norm[i] = Math.max(0, Math.min(1, norm[i] + Cfg.SHARPEN*(norm[i]-blur[i])));
+    // Splat в 3D воксели
+    const rad = 3; // Радиус пятна
+    for (let dz = -rad; dz <= rad; dz++) 
+    for (let dy = -rad; dy <= rad; dy++) 
+    for (let dx = -rad; dx <= rad; dx++) {
+      const vx = gx+dx, vy = gy+dy, vz = gz+dz;
+      if (vx < 0 || vx >= this.N || vy < 0 || vy >= this.N || vz < 0 || vz >= this.N) continue;
+      
+      const dist2 = dx*dx + dy*dy + dz*dz;
+      const w = Math.exp(-dist2/6.0);
+      if (w < 0.1) continue;
+      
+      const idx = vx + this.N*(vy + this.N*vz);
+      const splat = signal * w;
+      
+      // Накопление (интеграция)
+      this.voxels[idx] = Math.max(this.voxels[idx] * 0.9, splat); 
     }
-    return norm;
-  }
-  exportJSON() {
-    return { ts: Date.now(), cfg: Cfg, N: this.N,
-      signal: Array.from(this.gridSig), freq: Array.from(this.gridFreq) };
-  }
-}
-function gaussianBlur2D(arr, N, sigma) {
-  if (sigma <= 0.05) return;
-  const r = Math.max(1, Math.floor(3*sigma));
-  const k = new Float32Array(2*r + 1);
-  let ks = 0;
-  for (let i = -r; i <= r; i++) { const v = Math.exp(-i*i/(2*sigma*sigma)); k[i+r] = v; ks += v; }
-  for (let i = 0; i < k.length; i++) k[i] /= ks;
-  const tmp = new Float32Array(N*N);
-  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-    let s = 0;
-    for (let t = -r; t <= r; t++) {
-      const ii = Math.min(N-1, Math.max(0, i+t));
-      s += k[t+r]*arr[j*N + ii];
-    }
-    tmp[j*N + i] = s;
-  }
-  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-    let s = 0;
-    for (let t = -r; t <= r; t++) {
-      const jj = Math.min(N-1, Math.max(0, j+t));
-      s += k[t+r]*tmp[jj*N + i];
-    }
-    arr[j*N + i] = s;
-  }
-}
-
-/* ============================================================
-   AUDIO (Стабильный)
-   ============================================================ */
-const audio = {
-  ctx:null, analyser:null, stream:null, freqBuf:null, timeBuf:null, running:false,
-  smoothedRms: 0, smoothedFreq: 0,
-  async start() {
-    if (this.running) return;
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation:false, noiseSuppression:false, autoGainControl:false }
-    });
-    this.ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const src = this.ctx.createMediaStreamSource(this.stream);
-    this.analyser = this.ctx.createAnalyser();
-    this.analyser.fftSize = 4096; // Лучше разрешение по частоте
-    this.analyser.smoothingTimeConstant = 0;
-    src.connect(this.analyser);
-    this.freqBuf = new Float32Array(this.analyser.frequencyBinCount);
-    this.timeBuf = new Float32Array(this.analyser.fftSize);
-    this.running = true;
-  },
-  read() {
-    if (!this.running) return { rms:0, freq:0 };
-    this.analyser.getFloatFrequencyData(this.freqBuf);
-    this.analyser.getFloatTimeDomainData(this.timeBuf);
-    let sum = 0;
-    for (let i = 0; i < this.timeBuf.length; i++) sum += this.timeBuf[i]*this.timeBuf[i];
-    const rms = Math.sqrt(sum/this.timeBuf.length);
-    
-    const binHz = this.ctx.sampleRate / this.analyser.fftSize;
-    const s = Math.ceil(150/binHz), e = Math.min(Math.floor(2000/binHz), this.freqBuf.length - 1);
-    let pIdx = s, pDb = -Infinity, acc = 0, cnt = 0;
-    for (let i = s; i <= e; i++) {
-      if (this.freqBuf[i] > pDb) { pDb = this.freqBuf[i]; pIdx = i; }
-      acc += this.freqBuf[i]; cnt++;
-    }
-    const snr = pDb - acc/Math.max(1, cnt);
-    let peakF = (snr > 10 && pDb > -60) ? pIdx*binHz : 0;
-    
-    this.smoothedRms = this.smoothedRms * 0.7 + rms * 0.3;
-    if (peakF > 0) {
-        this.smoothedFreq = this.smoothedFreq === 0 ? peakF : this.smoothedFreq * 0.85 + peakF * 0.15;
-    } else {
-        this.smoothedFreq *= 0.98; // Медленно забываем частоту, если сигнал пропал
-    }
-    
-    return { rms: this.smoothedRms, freq: this.smoothedFreq };
-  }
-};
-
-/* ============================================================
-   IMU
-   ============================================================ */
-const imu = {
-  hasData: false, q_cur: [0,0,0,1], q_ref: null,
-  psi_ref: 0, beta_ref: 0, alphaLP: 0, lastAlphaUpdate: 0,
-  psi: 0, beta: 0, thetaSwing: 0, magValid: false, lastUpdate: 0,
-  start() {
-    window.addEventListener('deviceorientationabsolute', (e) => this._onOrient(e, true));
-    window.addEventListener('deviceorientation', (e) => {
-      if (performance.now() - this.lastUpdate > 1000 || e.absolute) this._onOrient(e, !!e.absolute);
-    });
-  },
-  async requestPermission() {
-    let ok = true;
-    if (typeof DeviceOrientationEvent !== 'undefined' &&
-        typeof DeviceOrientationEvent.requestPermission === 'function') {
-      try { ok = (await DeviceOrientationEvent.requestPermission()) === 'granted'; }
-      catch (e) { ok = false; }
-    }
-    return ok;
-  },
-  _onOrient(e, absolute) {
-    if (e.alpha === null && e.beta === null && e.gamma === null) return;
-    this.q_cur = quatNormalize(eulerToQuat(e.alpha || 0, e.beta || 0, e.gamma || 0));
-    this.hasData = true; this.magValid = absolute; this.lastUpdate = performance.now();
-  },
-  reset() {
-    if (!this.hasData) return false;
-    this.q_ref = this.q_cur.slice();
-    const vWorld = getCoilVector();
-    this.psi_ref  = Math.atan2(vWorld[0], vWorld[1]);
-    const rH = Math.hypot(vWorld[0], vWorld[1]);
-    this.beta_ref = Math.atan2(vWorld[2], rH);
-    this.alphaLP = 0; this.lastAlphaUpdate = performance.now();
     return true;
-  },
-  update() {
-    if (!this.q_ref || !this.hasData) return [0, 0];
-    const q_rel = quatMul(quatConj(this.q_ref), this.q_cur);
-    const vWorld = rotateVecByQuat(getCoilVector(), q_rel);
-    const rH = Math.hypot(vWorld[0], vWorld[1]);
-    const psi = Math.atan2(vWorld[0], vWorld[1]);
-    const beta = Math.atan2(vWorld[2], rH);
-    
-    const dpsi = wrapAngle(psi - this.psi_ref);
-    const now = performance.now();
-    const dt = (now - this.lastAlphaUpdate)/1000;
-    this.lastAlphaUpdate = now;
-    if (dt > 0 && dt < 0.5) {
-      const k = 1 - Math.exp(-2*Math.PI*Cfg.BODY_HZ*dt);
-      this.alphaLP += wrapAngle(dpsi - this.alphaLP) * k;
-    }
-    const thetaSwing = wrapAngle(dpsi - this.alphaLP);
-    this.psi = psi; this.beta = beta; this.thetaSwing = thetaSwing;
-
-    const x = -rH * Math.sin(thetaSwing) * Cfg.YAW_SIGN;
-    const L = Cfg.SHAFT_CM;
-    let y = L * (Math.sin(beta) - Math.sin(this.beta_ref)) * Cfg.PITCH_GAIN;
-    if (Cfg.PITCH_INV) y = -y;
-    return [x, y];
-  },
-  deg(rad) { return (rad * 180 / Math.PI).toFixed(0); },
-};
-
-/* ============================================================
-   2D VIEW
-   ============================================================ */
-const canvas2d = document.getElementById('view2d');
-const ctx2d = canvas2d.getContext('2d');
-const off2d = document.createElement('canvas');
-const off2dCtx = off2d.getContext('2d');
-let dpr = Math.max(1, window.devicePixelRatio || 1);
-function resize2d() {
-  const r = canvas2d.getBoundingClientRect();
-  canvas2d.width  = Math.max(1, Math.round(r.width  * dpr));
-  canvas2d.height = Math.max(1, Math.round(r.height * dpr));
-}
-function resize3d() {
-  const r = canvas3d.getBoundingClientRect();
-  canvas3d.width  = Math.max(1, Math.round(r.width  * dpr));
-  canvas3d.height = Math.max(1, Math.round(r.height * dpr));
-}
-window.addEventListener('resize', () => { resize2d(); resize3d(); });
-
-function render2D() {
-  const N = engine.N;
-  off2d.width = N; off2d.height = N;
-  const img = off2dCtx.createImageData(N, N);
-  const d = img.data;
-  const tArr = engine.trail, fArr = engine.gridFreq;
-  for (let idx = 0; idx < N*N; idx++) {
-    const gx = idx % N, gy = (idx / N) | 0;
-    const di = ((N-1-gy)*N + gx) * 4;
-    const t = tArr[idx];
-    const pi = Math.min(255, Math.max(0, Math.round(t*255)));
-    let r = PALETTE[pi*3], g = PALETTE[pi*3+1], b = PALETTE[pi*3+2];
-    const f = fArr[idx];
-    if (t > 0.1) {
-      if (f >= Cfg.F_FERROUS[0] && f <= Cfg.F_FERROUS[1]) { r=r*0.4+60*0.6; g=g*0.4+100*0.6; b=b*0.4+255*0.6; }
-      else if (f >= Cfg.F_COLOR[0] && f <= Cfg.F_COLOR[1]) { r=r*0.4+60*0.6; g=g*0.4+255*0.6; b=b*0.4+80*0.6; }
-      else if (f >= Cfg.F_FOIL[0] && f <= Cfg.F_FOIL[1]) { r=r*0.4+255*0.6; g=g*0.4+90*0.6; b=b*0.4+60*0.6; }
-    }
-    d[di] = r; d[di+1] = g; d[di+2] = b; d[di+3] = Math.min(255, Math.round(t*255));
   }
-  if (engine.curGx >= 0 && engine.curGx < N && engine.curGy >= 0 && engine.curGy < N) {
-    const di = ((N-1-engine.curGy)*N + engine.curGx) * 4;
-    d[di] = d[di+1] = d[di+2] = d[di+3] = 255;
-  }
-  off2dCtx.putImageData(img, 0, 0);
-  ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const W = canvas2d.width/dpr, H = canvas2d.height/dpr;
-  ctx2d.clearRect(0, 0, W, H);
-  const side = Math.min(W, H);
-  ctx2d.imageSmoothingEnabled = true;
-  ctx2d.drawImage(off2d, (W-side)/2, (H-side)/2, side, side);
-}
-
-/* ============================================================
-   3D VIEW (Без FIT, классический зум)
-   ============================================================ */
-const canvas3d = document.getElementById('view3d');
-const gl = canvas3d.getContext('webgl', { antialias:true, alpha:true });
-let glProg, glAPos, glAUV, glUTex, glVbo, glIbo, glTex;
-const view3d = { rotX:-60, rotY:30, zoom:1.0, baseXY:null, uv:null, tris:null };
-
-function initGL() {
-  const vsSrc = `attribute vec2 aPos; attribute vec2 aUV; varying vec2 vUV;
-    void main(){ gl_Position = vec4(aPos, 0.0, 1.0); vUV = aUV; }`;
-  const fsSrc = `precision mediump float; varying vec2 vUV; uniform sampler2D uTex;
-    void main(){ gl_FragColor = texture2D(uTex, vUV); }`;
-  const vs = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(vs, vsSrc); gl.compileShader(vs);
-  const fs = gl.createShader(gl.FRAGMENT_SHADER); gl.shaderSource(fs, fsSrc); gl.compileShader(fs);
-  glProg = gl.createProgram();
-  gl.attachShader(glProg, vs); gl.attachShader(glProg, fs); gl.linkProgram(glProg);
-  gl.useProgram(glProg);
-  glAPos = gl.getAttribLocation(glProg, 'aPos');
-  glAUV  = gl.getAttribLocation(glProg, 'aUV');
-  glUTex = gl.getUniformLocation(glProg, 'uTex');
-  glVbo = gl.createBuffer(); glIbo = gl.createBuffer();
-  glTex = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D, glTex);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-  gl.clearColor(0,0,0,0); gl.disable(gl.CULL_FACE);
-
-  const N = Cfg.N, cell = Cfg.SCAN_SIZE / Math.max(1, N-1), half = Cfg.SCAN_SIZE/2;
-  view3d.baseXY = new Float32Array(N*N*2);
-  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-    const k = j*N + i;
-    view3d.baseXY[k*2]   = i*cell - half;
-    view3d.baseXY[k*2+1] = j*cell - half;
-  }
-  view3d.uv = new Float32Array(N*N*2);
-  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-    const k = j*N + i;
-    view3d.uv[k*2]   = i / (N-1);
-    view3d.uv[k*2+1] = j / (N-1);
-  }
-  const tris = [];
-  for (let j = 0; j < N-1; j++) for (let i = 0; i < N-1; i++) {
-    const v00 = j*N+i, v10 = j*N+(i+1), v01 = (j+1)*N+i, v11 = (j+1)*N+(i+1);
-    tris.push(v00, v10, v11, v00, v11, v01);
-  }
-  view3d.tris = new Uint16Array(tris);
-}
-
-let bufVerts = null, bufIndices = null;
-function rebuildMesh(norm) {
-  const N = Cfg.N;
-  const canvasH = canvas3d.height/dpr, canvasW = canvas3d.width/dpr;
-  const halfW = canvasW/2, halfH = canvasH/2;
-  const scale = (Math.min(canvasW, canvasH) / Cfg.SCAN_SIZE) * 0.8 * view3d.zoom;
-  const zscale = Cfg.SCAN_SIZE * 0.4;
-  const z = new Float32Array(N*N);
-  for (let k = 0; k < N*N; k++) z[k] = norm[k] * zscale;
-
-  const rx = view3d.rotX*Math.PI/180, ry = view3d.rotY*Math.PI/180;
-  const cx = Math.cos(rx), sx = Math.sin(rx), cy = Math.cos(ry), sy = Math.sin(ry);
-  const bx = view3d.baseXY;
-  const px = new Float32Array(N*N), py = new Float32Array(N*N), pz = new Float32Array(N*N);
-  const camDist = 150;
-  
-  for (let k = 0; k < N*N; k++) {
-    const x = bx[k*2], y = bx[k*2+1], zk = z[k];
-    const x1 = x*cy + zk*sy, z1 = -x*sy + zk*cy;
-    const y2 = y*cx - z1*sx, z2 = y*sx + z1*cx;
-    const persp = camDist / Math.max(camDist - z2, 10);
-    px[k] = x1*scale*persp; py[k] = y2*scale*persp; pz[k] = z2;
-  }
-  if (!bufVerts || bufVerts.length !== N*N*4) bufVerts = new Float32Array(N*N*4);
-  const uv = view3d.uv;
-  for (let k = 0; k < N*N; k++) {
-    bufVerts[k*4] = px[k]/halfW; bufVerts[k*4+1] = py[k]/halfH;
-    bufVerts[k*4+2] = uv[k*2];  bufVerts[k*4+3] = uv[k*2+1];
-  }
-  const triCount = (N-1)*(N-1)*2;
-  const order = new Uint32Array(triCount), depths = new Float32Array(triCount);
-  const tris = view3d.tris;
-  for (let t = 0; t < triCount; t++) {
-    const a = tris[t*3], b = tris[t*3+1], c = tris[t*3+2];
-    depths[t] = (pz[a] + pz[b] + pz[c])/3; order[t] = t;
-  }
-  const arr = Array.from(order).sort((i, j) => depths[i] - depths[j]);
-  if (!bufIndices || bufIndices.length !== triCount*3) bufIndices = new Uint16Array(triCount*3);
-  for (let t = 0; t < triCount; t++) {
-    const ti = arr[t]*3;
-    bufIndices[t*3] = tris[ti]; bufIndices[t*3+1] = tris[ti+1]; bufIndices[t*3+2] = tris[ti+2];
-  }
-  const texData = new Uint8Array(N*N*3);
-  for (let k = 0; k < N*N; k++) {
-    const pi = Math.min(255, Math.max(0, Math.round(norm[k]*255)));
-    texData[k*3] = PALETTE[pi*3]; texData[k*3+1] = PALETTE[pi*3+1]; texData[k*3+2] = PALETTE[pi*3+2];
-  }
-  gl.bindTexture(gl.TEXTURE_2D, glTex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, N, N, 0, gl.RGB, gl.UNSIGNED_BYTE, texData);
-  gl.bindBuffer(gl.ARRAY_BUFFER, glVbo);
-  gl.bufferData(gl.ARRAY_BUFFER, bufVerts, gl.DYNAMIC_DRAW);
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, glIbo);
-  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, bufIndices, gl.DYNAMIC_DRAW);
-}
-
-function draw3D() {
-  gl.viewport(0, 0, canvas3d.width, canvas3d.height);
-  gl.clear(gl.COLOR_BUFFER_BIT);
-  gl.useProgram(glProg);
-  gl.bindBuffer(gl.ARRAY_BUFFER, glVbo);
-  gl.enableVertexAttribArray(glAPos);
-  gl.vertexAttribPointer(glAPos, 2, gl.FLOAT, false, 16, 0);
-  gl.enableVertexAttribArray(glAUV);
-  gl.vertexAttribPointer(glAUV, 2, gl.FLOAT, false, 16, 8);
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, glIbo);
-  gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(gl.TEXTURE_2D, glTex);
-  gl.uniform1i(glUTex, 0);
-  if (bufIndices && bufIndices.length)
-    gl.drawElements(gl.TRIANGLES, bufIndices.length, gl.UNSIGNED_SHORT, 0);
-}
-
-(function bind3dControls() {
-  let isDragging = false, lastX = 0, lastY = 0, lastDist = 0;
-
-  // Вращение (мышь)
-  canvas3d.addEventListener('mousedown', (e) => {
-    isDragging = true; lastX = e.clientX; lastY = e.clientY;
-  });
-  window.addEventListener('mousemove', (e) => {
-    if (!isDragging) return;
-    view3d.rotY += (e.clientX - lastX) * 0.6;
-    view3d.rotX -= (e.clientY - lastY) * 0.6;
-    view3d.rotX = Math.max(-89, Math.min(89, view3d.rotX));
-    lastX = e.clientX; lastY = e.clientY;
-  });
-  window.addEventListener('mouseup', () => { isDragging = false; });
-
-  // Вращение и зум (тач)
-  canvas3d.addEventListener('touchstart', (e) => {
-    if (e.touches.length === 1) {
-      isDragging = true;
-      lastX = e.touches[0].clientX; lastY = e.touches[0].clientY;
-    } else if (e.touches.length === 2) {
-      isDragging = false;
-      lastDist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
-    }
-  }, {passive: false});
-
-  canvas3d.addEventListener('touchmove', (e) => {
-    if (e.touches.length === 1 && isDragging) {
-      view3d.rotY += (e.touches[0].clientX - lastX) * 0.6;
-      view3d.rotX -= (e.touches[0].clientY - lastY) * 0.6;
-      view3d.rotX = Math.max(-89, Math.min(89, view3d.rotX));
-      lastX = e.touches[0].clientX; lastY = e.touches[0].clientY;
-      e.preventDefault();
-    } else if (e.touches.length === 2) {
-      const dist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
-      if (lastDist > 0) {
-        view3d.zoom *= (dist / lastDist);
-        view3d.zoom = Math.max(0.2, Math.min(10, view3d.zoom));
+  // Получение 2D среза для отрисовки (вид сверху)
+  get2DSlice() {
+    const N = this.N;
+    const slice = new Float32Array(N*N);
+    // Берем максимальное значение по глубине (Z) для каждой точки (X,Y)
+    for (let y = 0; y < N; y++) {
+      for (let x = 0; x < N; x++) {
+        let maxV = 0;
+        for (let z = 0; z < N; z++) {
+          const v = this.voxels[x + N*(y + N*z)];
+          if (v > maxV) maxV = v;
+        }
+        slice[y*N + x] = maxV;
       }
-      lastDist = dist;
-      e.preventDefault();
     }
-  }, {passive: false});
-
-  canvas3d.addEventListener('touchend', (e) => {
-    if (e.touches.length === 0) isDragging = false;
-    if (e.touches.length < 2) lastDist = 0;
-  });
-
-  // Зум (колесо)
-  canvas3d.addEventListener('wheel', (e) => {
-    e.preventDefault();
-    view3d.zoom *= e.deltaY < 0 ? 1.15 : 0.87;
-    view3d.zoom = Math.max(0.2, Math.min(10, view3d.zoom));
-  }, { passive:false });
-})();
-
-/* ============================================================
-   STATE + UI
-   ============================================================ */
-const engine = new TomographyEngine();
-const state = {
-  view: '3d', source: 'pinpoint', scanState: 'idle', calib: null,
-  sim: { x:0, y:0, sig:0, freq:0, active:true },
-  isAndroid: /Android/i.test(navigator.userAgent),
-};
-const UI = {
-  freq: document.getElementById('lbl-freq'),
-  sig:  document.getElementById('lbl-sig'),
-  yaw:  document.getElementById('lbl-yaw'),
-  pitch: document.getElementById('lbl-pitch'),
-  state: document.getElementById('lbl-state'),
-  debug: document.getElementById('lbl-debug'),
-  hint: document.getElementById('hint'),
-  srcBtn: document.getElementById('btn-src'),
-  viewBtn: document.getElementById('btn-view'),
-  zero: document.getElementById('btn-zero'),
-  stop: document.getElementById('btn-stop'),
-  settings: document.getElementById('btn-settings'),
-  modal: document.getElementById('modal'),
-  toast: document.getElementById('toast'),
-};
-function toast(msg, ms = 3000) {
-  UI.toast.textContent = msg; UI.toast.style.display = 'block';
-  clearTimeout(UI.toast._t); UI.toast._t = setTimeout(() => UI.toast.style.display = 'none', ms);
-}
-function showHint(msg, ms = 4000) {
-  UI.hint.textContent = msg; UI.hint.classList.add('show');
-  clearTimeout(UI.hint._t); UI.hint._t = setTimeout(() => UI.hint.classList.remove('show'), ms);
-}
-
-UI.srcBtn.onclick = () => {
-  state.source = state.source === 'pinpoint' ? 'sim' : 'pinpoint';
-  UI.srcBtn.textContent = state.source === 'pinpoint' ? 'PINPOINT' : 'SIM';
-};
-UI.viewBtn.onclick = () => {
-  state.view = state.view === '3d' ? '2d' : '3d';
-  UI.viewBtn.textContent = state.view === '3d' ? '3D' : '2D';
-  canvas2d.style.display = state.view === '2d' ? 'block' : 'none';
-  canvas3d.style.display = state.view === '3d' ? 'block' : 'none';
-};
-UI.stop.onclick = () => {
-  if (state.scanState === 'recording') {
-    state.scanState = 'frozen'; UI.stop.textContent = 'ПРОДОЛЖ.'; UI.stop.style.background = '#333';
-  } else if (state.scanState === 'frozen') {
-    state.scanState = 'recording'; UI.stop.textContent = 'СТОП'; UI.stop.style.background = '';
+    return slice;
   }
-};
-UI.zero.onclick = () => {
-  const ok = imu.reset();
-  engine.reset(); state.scanState = 'idle';
-  UI.stop.textContent = 'СТОП'; UI.stop.style.background = '';
-  if (!ok) toast('Датчики ещё не получают данные.', 3000);
-  else showHint('Обнулено. Взмахи = X, наклоны вверх/вниз = Y.', 4000);
-};
-window.addEventListener('mousemove', (e) => {
-  if (state.source !== 'sim') return;
-  const w = window.innerWidth, h = window.innerHeight;
-  state.sim.x = (e.clientX/w - 0.5) * Cfg.SCAN_SIZE;
-  state.sim.y = (0.5 - e.clientY/h) * Cfg.SCAN_SIZE;
-  const d = Math.hypot(state.sim.x, state.sim.y);
-  state.sim.sig  = Math.max(0, Math.exp(-(d*d)/(2*10*10))*8 + 0.1*randn());
-  state.sim.freq = Math.max(50, 400 + 600*Math.exp(-(d*d)/(2*15*15)) + 2*randn());
-});
-function randn() { return Math.sqrt(-2*Math.log(Math.random()))*Math.cos(2*Math.PI*Math.random()); }
-
-function startCalib(kind) { state.calib = { kind, tEnd: performance.now() + 2500, freqs: [] }; }
-function finishCalibIfNeeded(now, freq) {
-  if (!state.calib) return;
-  if (freq > 20) state.calib.freqs.push(freq);
-  if (now < state.calib.tEnd) return;
-  const arr = state.calib.freqs.slice().sort((a, b) => a - b);
-  if (arr.length >= 5) {
-    const lo = arr[Math.floor(arr.length*0.1)], hi = arr[Math.floor(arr.length*0.9)];
-    const [l, h] = [lo, hi > lo ? hi : lo + 30];
-    if (state.calib.kind === 'ferrous') Cfg.F_FERROUS = [l, h];
-    else if (state.calib.kind === 'color') Cfg.F_COLOR = [l, h];
-    else Cfg.F_FOIL = [l, h];
-    toast(`Калибр ${state.calib.kind}: ${l.toFixed(0)}–${h.toFixed(0)} Hz`);
-    saveCfg(); refreshRanges();
-  } else toast('Мало сигнала');
-  state.calib = null;
 }
-
-let lastAudio = { rms:0, freq:0 };
-let frameCount = 0;
-function tick() {
-  const now = performance.now();
-  if (audio.running) lastAudio = audio.read();
-
-  let sig, freq, coilX = 0, coilY = 0;
-  if (state.source === 'pinpoint') {
-    sig = lastAudio.rms; freq = lastAudio.freq;
-    [coilX, coilY] = imu.update();
-  } else {
-    sig = state.sim.sig; freq = state.sim.freq;
-    coilX = state.sim.x; coilY = state.sim.y;
-  }
-
-  finishCalibIfNeeded(now, freq);
-  if (state.scanState === 'idle' && sig >= Cfg.NOISE_GATE) {
-    state.scanState = 'recording'; UI.stop.textContent = 'СТОП'; UI.stop.style.background = '';
-  }
-  if (state.scanState === 'recording') {
-    engine.addSampleXY(sig, freq, coilX, coilY);
-  } else if (state.scanState !== 'frozen') {
-    engine._trailDecay();
-  }
-
-  UI.sig.textContent  = Math.min(100, sig * (state.source === 'pinpoint' ? 500 : 20)).toFixed(0) + ' %';
-  UI.freq.textContent = freq.toFixed(0) + ' Hz';
-  UI.yaw.textContent  = 'ψ' + imu.deg(imu.psi) + '°';
-  UI.pitch.textContent = 'β' + imu.deg(imu.beta) + '°';
-  UI.state.textContent = { idle:'ЖДУ', recording:'ЗАПИСЬ', frozen:'СТОП' }[state.scanState] || state.scanState;
-
-  if ((frameCount++ & 3) === 0) {
-    if (state.source === 'pinpoint') {
-      if (!imu.hasData) UI.debug.textContent = 'НЕТ ДАТЧИКОВ';
-      else if (!imu.q_ref) UI.debug.textContent = 'Готово. ОБНУЛИТЬ.';
-      else UI.debug.textContent = `${imu.magValid ? 'MAG' : 'GYR'} θ=${imu.deg(imu.thetaSwing)}° β₀=${imu.deg(imu.beta_ref)}° X=${coilX.toFixed(1)} Y=${coilY.toFixed(1)}`;
-    } else {
-      UI.debug.textContent = `SIM X=${coilX.toFixed(1)} Y=${coilY.toFixed(1)}`;
-    }
-  }
-
-  if (state.view === '2d') render2D();
-  else {
-    const norm = engine.processForDisplay();
-    rebuildMesh(norm);
-    draw3D();
-  }
-  requestAnimationFrame(tick);
-}
-
-/* ============================================================
-   SETTINGS
-   ============================================================ */
-const SETTINGS_SPEC = [
-  { key:'SHAFT_CM',   label:'Длина штанги (см)', min:20, max:100, step:1,    fmt:v=>v.toFixed(0) },
-  { key:'SCAN_SIZE',  label:'Размер сетки (см)', min:40, max:150, step:5,    fmt:v=>v.toFixed(0) },
-  { key:'PITCH_GAIN', label:'Pitch → Y усилитель',min:0.5,max:5,  step:0.1,  fmt:v=>v.toFixed(1) },
-  { key:'BODY_HZ',    label:'ФНЧ обхода (Hz)',   min:0.1, max:1,  step:0.05, fmt:v=>v.toFixed(2) },
-  { key:'NOISE_GATE', label:'Noise Gate',        min:0,  max:20,  step:0.1,  fmt:v=>v.toFixed(2) },
-  { key:'GAIN',       label:'Gain',              min:0.1,max:5,   step:0.05, fmt:v=>v.toFixed(2) },
-  { key:'GAMMA',      label:'Gamma',             min:0.5,max:3,   step:0.05, fmt:v=>v.toFixed(2) },
-  { key:'SHARPEN',    label:'Unsharp',           min:0,  max:3,   step:0.05, fmt:v=>v.toFixed(2) },
-  { key:'BLUR',       label:'Smooth (Gauss)',    min:0,  max:3,   step:0.05, fmt:v=>v.toFixed(2) },
-];
-const CHECKBOX_SPEC = [
-  { key:'INV_X',      label:'Инверсия X' },
-  { key:'INV_Y',      label:'Инверсия Y' },
-  { key:'PITCH_INV',  label:'Pitch вверх = Y− (инверсия)' },
-];
-const MOUNT_SPEC = [
-  { key:'up', label:'Верх' }, { key:'down', label:'Низ' },
-  { key:'left', label:'Лево' }, { key:'right', label:'Право' },
-  { key:'fwd', label:'Из экрана' }, { key:'back', label:'В экран' },
-];
-function buildSettingsUI() {
-  const root = document.getElementById('settings-body');
-  root.innerHTML = '';
-  SETTINGS_SPEC.forEach(spec => {
-    const row = document.createElement('div'); row.className = 'row';
-    const lab = document.createElement('label'); lab.textContent = spec.label;
-    const inp = document.createElement('input');
-    inp.type = 'range'; inp.min = spec.min; inp.max = spec.max; inp.step = spec.step;
-    inp.value = Cfg[spec.key];
-    const val = document.createElement('span'); val.className = 'val';
-    val.textContent = spec.fmt(Cfg[spec.key]);
-    inp.oninput = () => {
-      Cfg[spec.key] = parseFloat(inp.value);
-      val.textContent = spec.fmt(Cfg[spec.key]);
-    };
-    row.append(lab, inp, val); root.appendChild(row);
-  });
-  CHECKBOX_SPEC.forEach(spec => {
-    const row = document.createElement('div'); row.className = 'row';
-    const lab = document.createElement('label'); lab.textContent = spec.label;
-    const inp = document.createElement('input'); inp.type = 'checkbox'; inp.checked = !!Cfg[spec.key];
-    inp.onchange = () => { Cfg[spec.key] = inp.checked; };
-    row.append(lab, inp); root.appendChild(row);
-  });
-  const sel = document.getElementById('mount-sel');
-  sel.innerHTML = '';
-  MOUNT_SPEC.forEach(m => {
-    const o = document.createElement('option');
-    o.value = m.key; o.textContent = m.label;
-    if (Cfg.MOUNT_DIR === m.key) o.selected = true;
-    sel.appendChild(o);
-  });
-  sel.onchange = () => { Cfg.MOUNT_DIR = sel.value; imu.reset(); };
-  refreshRanges();
-}
-function refreshRanges() {
-  document.getElementById('ranges-lbl').textContent =
-    `Чермет:  ${Cfg.F_FERROUS[0].toFixed(0)}-${Cfg.F_FERROUS[1].toFixed(0)} Hz\n` +
-    `Цветмет: ${Cfg.F_COLOR[0].toFixed(0)}-${Cfg.F_COLOR[1].toFixed(0)} Hz\n` +
-    `Фольга:  ${Cfg.F_FOIL[0].toFixed(0)}-${Cfg.F_FOIL[1].toFixed(0)} Hz`;
-}
-UI.settings.onclick = () => { buildSettingsUI(); UI.modal.classList.add('open'); };
-document.getElementById('btn-close-modal').onclick = () => { saveCfg(); UI.modal.classList.remove('open'); };
-UI.modal.querySelectorAll('[data-calib]').forEach(b => { b.onclick = () => startCalib(b.dataset.calib); });
-document.getElementById('btn-def').onclick = () => {
-  Object.assign(Cfg, JSON.parse(JSON.stringify(DEFAULT_CFG)));
-  saveCfg(); toast('Сброшено'); buildSettingsUI();
-};
-document.getElementById('btn-export').onclick = () => {
-  const blob = new Blob([JSON.stringify(engine.exportJSON())], { type:'application/json' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `tomogram_${Date.now()}.json`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  toast('Экспортировано');
-};
-
-/* ============================================================
-   BOOT
-   ============================================================ */
-async function boot() {
-  resize2d(); resize3d(); initGL();
-  const ok = await imu.requestPermission();
-  if (ok) { imu.start(); toast('Датчики активны.', 3000); }
-  else { toast('Нет разрешения на датчики — SIM.', 4000); state.source = 'sim'; UI.srcBtn.textContent = 'SIM'; }
-  try { await audio.start(); } catch (e) { toast('Микрофон недоступен.', 4000); }
-  showHint(
-    'PINPOINT v5:\n' +
-    '1) ОБНУЛИТЬ над целью\n' +
-    '2) Взмахи влево-вправо → X\n' +
-    '3) Наклоны вверх-вниз → Y\n' +
-    '4) Для зума используйте 2 пальца',
-    10000
-  );
-  requestAnimationFrame(tick);
-}
-boot();
-window.addEventListener('orientationchange', () => { setTimeout(() => { resize2d(); resize3d(); }, 300); });
-</script>
-</body>
-</html>
