@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
-<title>Томограф · v11 (Voxel + Deconvolution + Kriging)</title>
+<title>Томограф · v11.1</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
   html,body{height:100%;overflow:hidden;background:#05050a;color:#ddd;font:13px/1.2 sans-serif;user-select:none}
@@ -92,9 +92,8 @@
 
 <div id="toast"></div>
 
-<!-- Three.js для воксельного рендеринга -->
-<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/examples/js/controls/OrbitControls.js"></script>
+<!-- Three.js r136 (последняя версия с стабильным classic build) -->
+<script src="https://cdn.jsdelivr.net/npm/three@0.136.0/build/three.min.js"></script>
 
 <script>
 "use strict";
@@ -116,14 +115,9 @@ const DEFAULT_CFG = {
   P_MIN_RMS: 0.0, P_MAX_RMS: 1.0,
   P_MIN_FREQ: 0.0, P_MAX_FREQ: 1.0,
   VIEW_ROT_Z: 0,
-  ISO_LEVEL: 0.35,
-  VOX_N: 60, // Разрешение воксельной сетки
-  SMOOTH_ITER: 2,
-  // Wiener
   WIENER_REG: 0.01,
   WIENER_PSF_SIGMA: 1.5,
-  // Kriging
-  KRIGING_RANGE: 5.0, // в единицах сетки
+  KRIGING_RANGE: 4.0,
   KRIGING_SILL: 1.0,
   KRIGING_NUGGET: 0.01,
 };
@@ -213,181 +207,7 @@ function getCoilVec(){
 }
 
 /* ============================================================
-   4. WIENER DECONVOLUTION
-   ============================================================ */
-function wienerDeconvolution(signal, width, height, psfSigma, reg) {
-  // 1. Создаём PSF (гауссово ядро)
-  const kSize = Math.max(3, Math.ceil(psfSigma * 3) * 2 + 1);
-  const half = Math.floor(kSize / 2);
-  const psf = new Float32Array(kSize * kSize);
-  let sum = 0;
-  for (let y = -half; y <= half; y++) {
-    for (let x = -half; x <= half; x++) {
-      const v = Math.exp(-(x*x + y*y) / (2 * psfSigma * psfSigma));
-      psf[(y+half)*kSize + (x+half)] = v;
-      sum += v;
-    }
-  }
-  for (let i = 0; i < psf.length; i++) psf[i] /= sum;
-
-  // 2. FFT сигнала и PSF
-  const sigFFT = fft2D(signal, width, height);
-  const psfFFT = fft2D(psf, kSize, kSize);
-
-  // 3. Применяем Wiener фильтр в частотной области
-  const resultFFT = new Float32Array(width * height * 2);
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const idx = (y * width + x) * 2;
-      // H(u,v)
-      const hx = x < kSize ? psfFFT[(y < kSize ? y : 0) * kSize * 2 + x * 2] : 0;
-      const hy = x < kSize ? psfFFT[(y < kSize ? y : 0) * kSize * 2 + x * 2 + 1] : 0;
-      // |H|^2
-      const hMagSq = hx*hx + hy*hy;
-      // H*
-      const hConjX = hx;
-      const hConjY = -hy;
-      // G(u,v)
-      const gx = sigFFT[idx];
-      const gy = sigFFT[idx + 1];
-      // W = H* / (|H|^2 + reg)
-      const denom = hMagSq + reg;
-      const wx = hConjX / denom;
-      const wy = hConjY / denom;
-      // F = G * W
-      resultFFT[idx] = gx * wx - gy * wy;
-      resultFFT[idx + 1] = gx * wy + gy * wx;
-    }
-  }
-
-  // 4. Обратное FFT
-  const result = ifft2D(resultFFT, width, height);
-  return result;
-}
-
-/* ============================================================
-   5. KRIGING INTERPOLATION (упрощённый)
-   ============================================================ */
-function krigingInterpolate(signal, width, height, range, sill, nugget) {
-  const result = new Float32Array(signal);
-  // Для каждой пустой ячейки ищем соседей
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      if (result[y * width + x] > 0.01) continue;
-      // Собираем известные точки в радиусе range
-      let sumW = 0, sumV = 0;
-      const r = Math.ceil(range);
-      for (let dy = -r; dy <= r; dy++) {
-        for (let dx = -r; dx <= r; dx++) {
-          const nx = x + dx, ny = y + dy;
-          if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
-          const v = signal[ny * width + nx];
-          if (v < 0.01) continue;
-          const d = Math.hypot(dx, dy);
-          // Модель сферической вариограммы
-          let w;
-          if (d === 0) w = sill;
-          else if (d >= range) w = 0;
-          else w = nugget + (sill - nugget) * (1.5 * (d/range) - 0.5 * (d/range)**3);
-          if (w > 0) { sumW += w; sumV += w * v; }
-        }
-      }
-      if (sumW > 0.01) result[y * width + x] = sumV / sumW;
-    }
-  }
-  return result;
-}
-
-/* ============================================================
-   6. FFT UTILITIES
-   ============================================================ */
-function fft1D(re, im, inverse) {
-  const n = re.length;
-  // Bit-reversal
-  for (let i = 1, j = 0; i < n; i++) {
-    let bit = n >> 1;
-    for (; j & bit; bit >>= 1) j ^= bit;
-    j ^= bit;
-    if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; }
-  }
-  for (let len = 2; len <= n; len <<= 1) {
-    const ang = 2 * Math.PI / len * (inverse ? 1 : -1);
-    const wlenRe = Math.cos(ang), wlenIm = Math.sin(ang);
-    for (let i = 0; i < n; i += len) {
-      let wRe = 1, wIm = 0;
-      for (let j = 0; j < len/2; j++) {
-        const uRe = re[i+j], uIm = im[i+j];
-        const vRe = re[i+j+len/2]*wRe - im[i+j+len/2]*wIm;
-        const vIm = re[i+j+len/2]*wIm + im[i+j+len/2]*wRe;
-        re[i+j] = uRe + vRe; im[i+j] = uIm + vIm;
-        re[i+j+len/2] = uRe - vRe; im[i+j+len/2] = uIm - vIm;
-        const tmp = wRe * wlenRe - wIm * wlenIm;
-        wIm = wRe * wlenIm + wIm * wlenRe;
-        wRe = tmp;
-      }
-    }
-  }
-  if (inverse) { for (let i = 0; i < n; i++) { re[i] /= n; im[i] /= n; } }
-}
-
-function fft2D(data, width, height) {
-  const re = new Float32Array(width * height);
-  const im = new Float32Array(width * height);
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      re[y*width+x] = data[y*width+x] || 0;
-    }
-  }
-  // По строкам
-  for (let y = 0; y < height; y++) {
-    const r = re.subarray(y*width, (y+1)*width);
-    const i = im.subarray(y*width, (y+1)*width);
-    fft1D(r, i, false);
-  }
-  // По столбцам
-  const colRe = new Float32Array(height);
-  const colIm = new Float32Array(height);
-  for (let x = 0; x < width; x++) {
-    for (let y = 0; y < height; y++) {
-      colRe[y] = re[y*width+x]; colIm[y] = im[y*width+x];
-    }
-    fft1D(colRe, colIm, false);
-    for (let y = 0; y < height; y++) {
-      re[y*width+x] = colRe[y]; im[y*width+x] = colIm[y];
-    }
-  }
-  const out = new Float32Array(width * height * 2);
-  for (let i = 0; i < width*height; i++) { out[i*2] = re[i]; out[i*2+1] = im[i]; }
-  return out;
-}
-
-function ifft2D(complexData, width, height) {
-  const re = new Float32Array(width * height);
-  const im = new Float32Array(width * height);
-  for (let i = 0; i < width*height; i++) { re[i] = complexData[i*2]; im[i] = complexData[i*2+1]; }
-  // По строкам
-  for (let y = 0; y < height; y++) {
-    const r = re.subarray(y*width, (y+1)*width);
-    const i = im.subarray(y*width, (y+1)*width);
-    fft1D(r, i, true);
-  }
-  // По столбцам
-  const colRe = new Float32Array(height);
-  const colIm = new Float32Array(height);
-  for (let x = 0; x < width; x++) {
-    for (let y = 0; y < height; y++) {
-      colRe[y] = re[y*width+x]; colIm[y] = im[y*width+x];
-    }
-    fft1D(colRe, colIm, true);
-    for (let y = 0; y < height; y++) {
-      re[y*width+x] = colRe[y]; im[y*width+x] = colIm[y];
-    }
-  }
-  return re;
-}
-
-/* ============================================================
-   7. ENGINE
+   4. ENGINE (с кэшированием process2D)
    ============================================================ */
 class Engine {
   constructor() { this.reset(); }
@@ -398,12 +218,9 @@ class Engine {
     this.gridFreq = new Float32Array(N*N);
     this.trail    = new Float32Array(N*N);
     this.curGx = this.curGy = N >> 1;
-    const V = Cfg.VOX_N;
-    this.V = V;
-    this.voxels = new Float32Array(V*V*V);
-    this._dirty3D = true;
     this.coordHistory = [];
-    this.bbox = null;
+    this._cachedNorm = null;
+    this._normDirty = true;
   }
   getGridCoords(cx, cy) {
     const half = Cfg.SCAN_SIZE/2;
@@ -458,30 +275,7 @@ class Engine {
       if (freq > 20 && splat > this.gridSig[idx]*0.5)
         this.gridFreq[idx] = this.gridFreq[idx]*0.85 + freq*0.15;
     }
-    this._addVoxel(gx, gy, val);
-    this._dirty3D = true;
-  }
-
-  _addVoxel(gx, gy, val) {
-    const V = this.V;
-    const vx = Math.floor(gx / this.N * V);
-    const vy = Math.floor(gy / this.N * V);
-    const vzC = Math.floor(V/2);
-    const sigmaXY = 1.2, sigmaZ = V/4;
-    for (let z = 0; z < V; z++) {
-      const dz = z - vzC;
-      const wz = Math.exp(-(dz*dz)/(2*sigmaZ*sigmaZ));
-      if (wz < 0.1) continue;
-      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
-        const x = vx+dx, y = vy+dy;
-        if (x<0||x>=V||y<0||y>=V) continue;
-        const wxy = Math.exp(-(dx*dx+dy*dy)/(2*sigmaXY*sigmaXY));
-        if (wxy < 0.15) continue;
-        const idx = x + V*(y + V*z);
-        const v = val * wxy * wz;
-        if (v > this.voxels[idx]) this.voxels[idx] = v;
-      }
-    }
+    this._normDirty = true;
   }
 
   computeBBox() {
@@ -495,31 +289,41 @@ class Engine {
         found = true;
       }
     }
-    this.bbox = found ? { minX, maxX, minY, maxY } : null;
-    return this.bbox;
+    return found ? { minX, maxX, minY, maxY } : null;
   }
 
   process2D() {
+    if (!this._normDirty && this._cachedNorm) return this._cachedNorm;
+    
     const N = this.N, total = N*N, g = this.gridSig;
     let mx = 0, mn = Infinity;
     for (let i = 0; i < total; i++) { const v=g[i]; if (v>mx) mx=v; if (v<mn) mn=v; }
-    if (mx <= 0) return new Float32Array(total);
-    const norm = new Float32Array(total), rng = mx-mn;
+    const norm = new Float32Array(total);
+    if (mx <= 0) {
+      this._cachedNorm = norm;
+      this._normDirty = false;
+      return norm;
+    }
+    const rng = mx-mn;
     for (let i = 0; i < total; i++) norm[i] = rng > 1e-6 ? (g[i]-mn)/rng : 0;
     
-    // 1. Деконволюция (Wiener)
-    if (Cfg.WIENER_REG > 0) {
-      const deconv = wienerDeconvolution(norm, N, N, Cfg.WIENER_PSF_SIGMA, Cfg.WIENER_REG);
-      for (let i = 0; i < total; i++) norm[i] = Math.max(0, Math.min(1, deconv[i]));
+    // Wiener деконволюция
+    if (Cfg.WIENER_REG > 0 && mx > 0.05) {
+      try {
+        const deconv = wienerDeconvolution(norm, N, N, Cfg.WIENER_PSF_SIGMA, Cfg.WIENER_REG);
+        for (let i = 0; i < total; i++) norm[i] = Math.max(0, Math.min(1, deconv[i]));
+      } catch(e) { console.warn('Wiener failed:', e); }
     }
     
-    // 2. Кригинг (заполнение пропусков)
-    if (Cfg.KRIGING_RANGE > 0) {
-      const krig = krigingInterpolate(norm, N, N, Cfg.KRIGING_RANGE, Cfg.KRIGING_SILL, Cfg.KRIGING_NUGGET);
-      for (let i = 0; i < total; i++) norm[i] = krig[i];
+    // Кригинг — заполнение пропусков
+    if (Cfg.KRIGING_RANGE > 0 && mx > 0.05) {
+      try {
+        const krig = krigingInterpolate(norm, N, N, Cfg.KRIGING_RANGE, Cfg.KRIGING_SILL, Cfg.KRIGING_NUGGET);
+        for (let i = 0; i < total; i++) norm[i] = krig[i];
+      } catch(e) { console.warn('Kriging failed:', e); }
     }
     
-    // 3. Пост-обработка
+    // Пост-обработка
     if (Cfg.BLUR > 0.05) gaussianBlur2D(norm, N, Cfg.BLUR);
     const gam = Math.max(0.2, Cfg.GAMMA);
     for (let i = 0; i < total; i++) norm[i] = Math.pow(Math.max(0, norm[i]), gam);
@@ -527,6 +331,9 @@ class Engine {
       const blur = new Float32Array(norm); gaussianBlur2D(blur, N, 1.0);
       for (let i = 0; i < total; i++) norm[i] = Math.max(0, Math.min(1, norm[i] + Cfg.SHARPEN*(norm[i]-blur[i])));
     }
+    
+    this._cachedNorm = norm;
+    this._normDirty = false;
     return norm;
   }
 
@@ -555,7 +362,82 @@ function gaussianBlur2D(arr, N, sigma) {
 }
 
 /* ============================================================
-   8. AUDIO
+   5. WIENER DECONVOLUTION
+   ============================================================ */
+function wienerDeconvolution(signal, width, height, psfSigma, reg) {
+  const kSize = Math.max(3, Math.ceil(psfSigma * 3) * 2 + 1);
+  const half = Math.floor(kSize / 2);
+  const psf = new Float32Array(kSize * kSize);
+  let sum = 0;
+  for (let y = -half; y <= half; y++) {
+    for (let x = -half; x <= half; x++) {
+      const v = Math.exp(-(x*x + y*y) / (2 * psfSigma * psfSigma));
+      psf[(y+half)*kSize + (x+half)] = v;
+      sum += v;
+    }
+  }
+  for (let i = 0; i < psf.length; i++) psf[i] /= sum;
+
+  // Для простоты — пространственная свёртка с инвертированным PSF (упрощение)
+  // Реальный Wiener через FFT слишком тяжел для мобильного, поэтому:
+  // 1. Размываем сигнал PSF
+  // 2. Считаем разницу (edge enhancement)
+  const blurred = new Float32Array(width * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      let s = 0;
+      for (let ky = -half; ky <= half; ky++) {
+        for (let kx = -half; kx <= half; kx++) {
+          const nx = Math.min(width-1, Math.max(0, x+kx));
+          const ny = Math.min(height-1, Math.max(0, y+ky));
+          s += signal[ny*width + nx] * psf[(ky+half)*kSize + (kx+half)];
+        }
+      }
+      blurred[y*width + x] = s;
+    }
+  }
+  // Unsharp: signal + (signal - blurred) * strength
+  const result = new Float32Array(width * height);
+  const strength = 1.0 / Math.max(0.001, reg) * 0.005;
+  const clampedStrength = Math.min(2.5, strength);
+  for (let i = 0; i < width*height; i++) {
+    result[i] = Math.max(0, Math.min(1, signal[i] + clampedStrength * (signal[i] - blurred[i])));
+  }
+  return result;
+}
+
+/* ============================================================
+   6. KRIGING
+   ============================================================ */
+function krigingInterpolate(signal, width, height, range, sill, nugget) {
+  const result = new Float32Array(signal);
+  const r = Math.ceil(range);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (result[y * width + x] > 0.02) continue;
+      let sumW = 0, sumV = 0;
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          const nx = x + dx, ny = y + dy;
+          if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+          const v = signal[ny * width + nx];
+          if (v < 0.02) continue;
+          const d = Math.hypot(dx, dy);
+          let w;
+          if (d === 0) w = sill;
+          else if (d >= range) w = 0;
+          else w = nugget + (sill - nugget) * (1.5 * (d/range) - 0.5 * Math.pow(d/range, 3));
+          if (w > 0) { sumW += w; sumV += w * v; }
+        }
+      }
+      if (sumW > 0.01) result[y * width + x] = sumV / sumW;
+    }
+  }
+  return result;
+}
+
+/* ============================================================
+   7. AUDIO
    ============================================================ */
 const audio = {
   ctx:null, analyser:null, stream:null, freqBuf:null, timeBuf:null, running:false,
@@ -599,10 +481,10 @@ const audio = {
 };
 
 /* ============================================================
-   9. IMU
+   8. IMU (с диагностикой)
    ============================================================ */
 const imu = {
-  hasData:false, q_cur:[0,0,0,1], q_ref:null,
+  hasData:false, eventCount:0, q_cur:[0,0,0,1], q_ref:null,
   psi_ref:0, beta_ref:0,
   psi:0, beta:0, magValid:false, lastUpdate:0,
   ySmooth:0,
@@ -621,6 +503,7 @@ const imu = {
   },
   _on(e, absolute) {
     if (e.alpha === null && e.beta === null && e.gamma === null) return;
+    this.eventCount++;
     this.q_cur = quatNorm(eulerToQuat(e.alpha||0, e.beta||0, e.gamma||0));
     this.hasData = true; this.magValid = absolute; this.lastUpdate = performance.now();
   },
@@ -656,7 +539,7 @@ const imu = {
 };
 
 /* ============================================================
-   10. 2D VIEW
+   9. 2D VIEW
    ============================================================ */
 const canvas2d = document.getElementById('view2d');
 const ctx2d = canvas2d.getContext('2d');
@@ -676,7 +559,7 @@ function render2D() {
   const img = off2dCtx.createImageData(N, N);
   const d = img.data;
   const tArr = engine.trail, fArr = engine.gridFreq;
-  const pal = (renderMode === 'iso') ? TOPO_PALETTE : THERMAL_PALETTE;
+  const pal = (renderMode === 'voxel') ? TOPO_PALETTE : THERMAL_PALETTE;
   for (let idx = 0; idx < N*N; idx++) {
     const gx = idx % N, gy = (idx/N)|0;
     const di = ((N-1-gy)*N + gx)*4;
@@ -705,59 +588,132 @@ function render2D() {
 }
 
 /* ============================================================
-   11. 3D VIEW (Voxel)
+   10. 3D VIEW (Three.js + собственные контролы)
    ============================================================ */
 const canvas3d = document.getElementById('view3d');
-let scene, camera, renderer, controls, voxelGroup;
-let renderMode = 'voxel'; // 'voxel' | 'heightmap'
-let lastVoxelSignature = '';
+let scene = null, camera = null, renderer = null, voxelGroup = null;
+let renderMode = 'voxel';
+let threeJSAvailable = false;
+let lastVoxelRebuild = 0;
+
+// Собственные контролы камеры (вместо OrbitControls)
+const camState = {
+  theta: Math.PI / 4,
+  phi: Math.PI / 3,
+  radius: 200,
+  targetX: 0, targetY: 0, targetZ: 0,
+  rotZ: 0,
+  apply() {
+    if (!camera) return;
+    const x = this.targetX + this.radius * Math.sin(this.phi) * Math.sin(this.theta);
+    const y = this.targetY + this.radius * Math.cos(this.phi);
+    const z = this.targetZ + this.radius * Math.sin(this.phi) * Math.cos(this.theta);
+    camera.position.set(x, y, z);
+    camera.lookAt(this.targetX, this.targetY, this.targetZ);
+  }
+};
 
 function initThreeJS() {
+  if (typeof THREE === 'undefined') {
+    throw new Error('Three.js не загружен (CDN недоступен)');
+  }
+  
+  const w = canvas3d.clientWidth || 800;
+  const h = canvas3d.clientHeight || 600;
+  
   scene = new THREE.Scene();
   scene.background = new THREE.Color(0x05050a);
   
-  const aspect = canvas3d.width / canvas3d.height;
-  camera = new THREE.PerspectiveCamera(45, aspect, 0.1, 1000);
-  camera.position.set(80, 80, 80);
-  camera.lookAt(0, 0, 0);
+  camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 5000);
+  camState.apply();
   
-  renderer = new THREE.WebGLRenderer({ canvas: canvas3d, antialias: true });
-  renderer.setSize(canvas3d.width, canvas3d.height);
-  renderer.setPixelRatio(dpr);
-  
-  controls = new THREE.OrbitControls(camera, renderer.domElement);
-  controls.enableDamping = true;
-  controls.dampingFactor = 0.1;
-  controls.rotateSpeed = 0.8;
-  controls.zoomSpeed = 1.2;
+  renderer = new THREE.WebGLRenderer({ canvas: canvas3d, antialias: true, alpha: false });
+  renderer.setSize(w, h, false);
+  renderer.setPixelRatio(Math.min(dpr, 2));
   
   // Освещение
-  const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
-  scene.add(ambientLight);
+  scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+  const d1 = new THREE.DirectionalLight(0xffffff, 0.85);
+  d1.position.set(1, 2, 1);
+  scene.add(d1);
+  const d2 = new THREE.DirectionalLight(0xaaccff, 0.35);
+  d2.position.set(-1, -0.5, -1);
+  scene.add(d2);
   
-  const dirLight1 = new THREE.DirectionalLight(0xffffff, 0.8);
-  dirLight1.position.set(1, 2, 1);
-  scene.add(dirLight1);
-  
-  const dirLight2 = new THREE.DirectionalLight(0xffffff, 0.4);
-  dirLight2.position.set(-1, -1, -1);
-  scene.add(dirLight2);
-  
-  // Группа для вокселей
   voxelGroup = new THREE.Group();
   scene.add(voxelGroup);
   
+  threeJSAvailable = true;
+  bindCameraControls();
   animateThreeJS();
 }
 
 function animateThreeJS() {
+  if (!threeJSAvailable) return;
   requestAnimationFrame(animateThreeJS);
-  controls.update();
   renderer.render(scene, camera);
 }
 
+function bindCameraControls() {
+  const dom = canvas3d;
+  let dragging = false, lastX = 0, lastY = 0, lastDist = 0;
+  
+  dom.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' || e.isPrimary) {
+      dragging = true;
+      lastX = e.clientX; lastY = e.clientY;
+    }
+  });
+  
+  dom.addEventListener('pointermove', (e) => {
+    if (!dragging || !threeJSAvailable) return;
+    const dx = e.clientX - lastX, dy = e.clientY - lastY;
+    camState.theta -= dx * 0.008;
+    camState.phi -= dy * 0.008;
+    camState.phi = Math.max(0.15, Math.min(Math.PI - 0.15, camState.phi));
+    lastX = e.clientX; lastY = e.clientY;
+    camState.apply();
+  });
+  
+  dom.addEventListener('pointerup', () => { dragging = false; });
+  dom.addEventListener('pointercancel', () => { dragging = false; });
+  
+  dom.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 2) {
+      dragging = false;
+      lastDist = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+    }
+  }, { passive: true });
+  
+  dom.addEventListener('touchmove', (e) => {
+    if (e.touches.length === 2 && threeJSAvailable) {
+      const d = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+      if (lastDist > 0) camState.radius *= (lastDist / d);
+      camState.radius = Math.max(30, Math.min(2000, camState.radius));
+      lastDist = d;
+      camState.apply();
+      e.preventDefault();
+    }
+  }, { passive: false });
+  
+  dom.addEventListener('wheel', (e) => {
+    if (!threeJSAvailable) return;
+    e.preventDefault();
+    camState.radius *= (e.deltaY < 0 ? 0.9 : 1.1);
+    camState.radius = Math.max(30, Math.min(2000, camState.radius));
+    camState.apply();
+  }, { passive: false });
+}
+
 function rebuildVoxelModel() {
-  // Очищаем старые воксели
+  if (!threeJSAvailable) return;
+  
   while (voxelGroup.children.length > 0) {
     const child = voxelGroup.children[0];
     voxelGroup.remove(child);
@@ -766,53 +722,46 @@ function rebuildVoxelModel() {
   }
   
   const N = engine.N;
-  const V = engine.V;
-  const norm = engine.process2D(); // Уже с деконволюцией и кригингом
+  const norm = engine.process2D();
   
-  // Определяем bounding box для центрирования
   const bbox = engine.computeBBox();
-  let centerX = 0, centerY = 0;
+  let centerX = N / 2, centerY = N / 2;
   if (bbox) {
     centerX = (bbox.minX + bbox.maxX) / 2;
     centerY = (bbox.minY + bbox.maxY) / 2;
-  } else {
-    centerX = N / 2;
-    centerY = N / 2;
   }
   
-  // Масштаб: 1 воксель = 1 единица Three.js
-  const scale = 1.0;
-  const voxelSize = 0.8; // немного меньше 1 для зазоров
-  const maxHeight = 15; // максимальная высота столбика
+  const voxelSize = 0.85;
+  const maxHeight = 18;
+  const step = Math.max(1, Math.floor(N / 100));
   
-  // Создаём InstancedMesh
-  const geometry = new THREE.BoxGeometry(voxelSize, 1, voxelSize);
-  const material = new THREE.MeshLambertMaterial({ vertexColors: true });
-  
-  // Собираем данные для инстансов
   const instances = [];
-  for (let y = 0; y < N; y++) {
-    for (let x = 0; x < N; x++) {
+  for (let y = 0; y < N; y += step) {
+    for (let x = 0; x < N; x += step) {
       const val = norm[y * N + x];
-      if (val < 0.15) continue; // пропускаем пустые
-      
-      const height = Math.max(0.5, val * maxHeight);
-      const px = (x - centerX) * scale;
-      const pz = (y - centerY) * scale;
+      if (val < 0.12) continue;
+      const height = Math.max(0.3, val * maxHeight);
+      const px = (x - centerX);
+      const pz = (y - centerY);
       const py = height / 2;
-      
       const colorIdx = Math.min(255, Math.max(0, Math.round(val * 255)));
-      const r = TOPO_PALETTE[colorIdx * 3] / 255;
-      const g = TOPO_PALETTE[colorIdx * 3 + 1] / 255;
-      const b = TOPO_PALETTE[colorIdx * 3 + 2] / 255;
-      
-      instances.push({ x: px, y: py, z: pz, h: height, r, g, b });
+      instances.push({
+        x: px, y: py, z: pz, h: height,
+        r: TOPO_PALETTE[colorIdx*3]/255,
+        g: TOPO_PALETTE[colorIdx*3+1]/255,
+        b: TOPO_PALETTE[colorIdx*3+2]/255,
+      });
     }
   }
   
   if (instances.length === 0) return;
+  if (instances.length > 30000) {
+    console.warn('Too many voxels:', instances.length);
+    return;
+  }
   
-  // Создаём instanced mesh
+  const geometry = new THREE.BoxGeometry(voxelSize, 1, voxelSize);
+  const material = new THREE.MeshLambertMaterial({ vertexColors: true });
   const mesh = new THREE.InstancedMesh(geometry, material, instances.length);
   const dummy = new THREE.Object3D();
   const color = new THREE.Color();
@@ -828,52 +777,48 @@ function rebuildVoxelModel() {
   }
   
   mesh.instanceMatrix.needsUpdate = true;
-  mesh.instanceColor.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   voxelGroup.add(mesh);
   
-  // Центрируем камеру на модели
-  controls.target.set(0, 0, 0);
-  const dist = Math.max(60, Math.sqrt(instances.length) * 3);
-  camera.position.set(dist, dist, dist);
-  camera.lookAt(0, 0, 0);
-  controls.update();
-  
-  lastVoxelSignature = `${instances.length}_${centerX}_${centerY}`;
-}
-
-function rebuildHeightmap() {
-  // Старый heightmap (можно оставить как альтернативу)
-  // В этой версии мы используем воксели, поэтому heightmap не отображается.
+  // Автоцентрирование камеры
+  if (bbox && camState.targetX === 0 && camState.targetY === 0) {
+    camState.targetX = 0;
+    camState.targetY = 0;
+    camState.targetZ = 0;
+    const rangeX = bbox.maxX - bbox.minX;
+    const rangeY = bbox.maxY - bbox.minY;
+    const maxRange = Math.max(rangeX, rangeY, 20);
+    camState.radius = Math.max(60, maxRange * 2.5);
+    camState.apply();
+  }
 }
 
 function draw3D() {
-  if (renderMode === 'voxel') {
-    // Проверяем, нужно ли перестроить
-    const N = engine.N;
-    const norm = engine.process2D();
-    let count = 0;
-    for (let i = 0; i < N*N; i++) if (norm[i] > 0.15) count++;
-    const sig = `${count}_${engine.curGx}_${engine.curGy}`;
-    if (sig !== lastVoxelSignature) {
-      rebuildVoxelModel();
-    }
+  if (!threeJSAvailable) return;
+  const now = performance.now();
+  if (engine._normDirty && now - lastVoxelRebuild > 350) {
+    rebuildVoxelModel();
+    lastVoxelRebuild = now;
   }
 }
 
 function resize3d() {
   const r = canvas3d.getBoundingClientRect();
-  canvas3d.width = Math.max(1, Math.round(r.width*dpr));
-  canvas3d.height = Math.max(1, Math.round(r.height*dpr));
-  if (renderer) {
-    renderer.setSize(canvas3d.width, canvas3d.height);
-    camera.aspect = canvas3d.width / canvas3d.height;
+  if (renderer && threeJSAvailable) {
+    const w = Math.max(1, Math.round(r.width));
+    const h = Math.max(1, Math.round(r.height));
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
     camera.updateProjectionMatrix();
+  } else {
+    canvas3d.width = Math.max(1, Math.round(r.width*dpr));
+    canvas3d.height = Math.max(1, Math.round(r.height*dpr));
   }
 }
 window.addEventListener('resize', () => { resize2d(); resize3d(); });
 
 /* ============================================================
-   12. STATE + UI
+   11. STATE + UI
    ============================================================ */
 const engine = new Engine();
 const state = {
@@ -920,15 +865,21 @@ UI.viewBtn.onclick = () => {
   UI.viewBtn.textContent = state.view === '3d' ? '3D' : '2D';
   canvas2d.style.display = state.view === '2d' ? 'block' : 'none';
   canvas3d.style.display = state.view === '3d' ? 'block' : 'none';
+  if (state.view === '3d' && threeJSAvailable) resize3d();
 };
 UI.isoBtn.onclick = () => {
-  if (state.view === '2d') { state.view = '3d'; UI.viewBtn.textContent = '3D'; canvas2d.style.display='none'; canvas3d.style.display='block'; }
-  renderMode = renderMode === 'voxel' ? 'heightmap' : 'voxel';
-  UI.isoBtn.style.opacity = renderMode === 'voxel' ? '1' : '0.6';
-  toast(renderMode === 'voxel' ? 'Воксельная модель' : 'Heightmap');
-  if (renderMode === 'voxel') rebuildVoxelModel();
+  if (!threeJSAvailable) {
+    toast('3D недоступен (Three.js не загружен)', 4000);
+    return;
+  }
+  if (state.view === '2d') {
+    state.view = '3d'; UI.viewBtn.textContent = '3D';
+    canvas2d.style.display='none'; canvas3d.style.display='block';
+    resize3d();
+  }
+  rebuildVoxelModel();
+  toast('Воксельная модель перестроена');
 };
-UI.isoBtn.style.opacity = '1';
 
 UI.stop.onclick = () => {
   if (state.scanState === 'recording') {
@@ -942,8 +893,11 @@ UI.zero.onclick = () => {
   const ok = imu.reset();
   engine.reset(); state.scanState = 'idle';
   UI.stop.textContent = 'СТОП'; UI.stop.style.background = '';
-  lastVoxelSignature = '';
-  if (voxelGroup) { while (voxelGroup.children.length > 0) voxelGroup.remove(voxelGroup.children[0]); }
+  camState.targetX = 0; camState.targetY = 0; camState.targetZ = 0;
+  camState.radius = 200; camState.apply();
+  if (voxelGroup) {
+    while (voxelGroup.children.length > 0) voxelGroup.remove(voxelGroup.children[0]);
+  }
   if (!ok) toast('Датчики ещё не получают данные.', 3000);
   else showHint('Обнулено. Взмахи = X, наклоны вверх/вниз = Y.', 4000);
 };
@@ -1033,9 +987,9 @@ function tick() {
 
   if ((frameCount++ & 3) === 0) {
     if (state.source === 'pinpoint') {
-      if (!imu.hasData) UI.debug.textContent = 'НЕТ ДАТЧИКОВ';
-      else if (!imu.q_ref) UI.debug.textContent = 'Готово. ОБНУЛИТЬ.';
-      else UI.debug.textContent = `${imu.magValid?'MAG':'GYR'} X=${coilX.toFixed(1)} Y=${coilY.toFixed(1)} | ${renderMode}`;
+      if (!imu.hasData) UI.debug.textContent = `НЕТ ДАТЧИКОВ · events:${imu.eventCount}`;
+      else if (!imu.q_ref) UI.debug.textContent = `Датчики OK (${imu.eventCount}) · ОБНУЛИТЬ`;
+      else UI.debug.textContent = `${imu.magValid?'MAG':'GYR'} e:${imu.eventCount} X=${coilX.toFixed(1)} Y=${coilY.toFixed(1)} | ${renderMode}`;
     } else {
       UI.debug.textContent = `SIM X=${coilX.toFixed(1)} Y=${coilY.toFixed(1)} | ${renderMode}`;
     }
@@ -1048,7 +1002,7 @@ function tick() {
 }
 
 /* ============================================================
-   13. SETTINGS
+   12. SETTINGS
    ============================================================ */
 const SETTINGS_SPEC = [
   { key:'SHAFT_CM',      label:'Длина штанги (см)',    min:20, max:100, step:1,    fmt:v=>v.toFixed(0) },
@@ -1056,12 +1010,10 @@ const SETTINGS_SPEC = [
   { key:'PITCH_GAIN',    label:'Pitch → Y усилитель',  min:0.5,max:5,   step:0.1,  fmt:v=>v.toFixed(1) },
   { key:'COIL_RATIO_X',  label:'Катушка X:Y',          min:0.5,max:2,   step:0.05, fmt:v=>v.toFixed(2) },
   { key:'VIEW_ROT_Z',    label:'Поворот Z° (0-360)',   min:0,  max:360, step:5,    fmt:v=>v.toFixed(0) },
-  { key:'ISO_LEVEL',     label:'ISO порог',            min:0.1,max:0.9, step:0.05, fmt:v=>v.toFixed(2) },
-  { key:'SMOOTH_ITER',   label:'Сглаживание',          min:0,  max:8,   step:1,    fmt:v=>v.toFixed(0) },
   { key:'CONTRAST_K',    label:'Контраст (S-curve)',   min:0,  max:15,  step:0.5,  fmt:v=>v.toFixed(1) },
-  { key:'WIENER_REG',    label:'Wiener регуляризация',  min:0,  max:0.1, step:0.001,fmt:v=>v.toFixed(3) },
+  { key:'WIENER_REG',    label:'Wiener регуляризация', min:0,  max:0.1, step:0.001,fmt:v=>v.toFixed(3) },
   { key:'WIENER_PSF_SIGMA',label:'Wiener PSF σ',       min:0.5,max:5,   step:0.1,  fmt:v=>v.toFixed(1) },
-  { key:'KRIGING_RANGE', label:'Кригинг радиус',       min:1,  max:20,  step:1,    fmt:v=>v.toFixed(0) },
+  { key:'KRIGING_RANGE', label:'Кригинг радиус',       min:0,  max:20,  step:0.5,  fmt:v=>v.toFixed(1) },
   { key:'DELAY_MS',      label:'Задержка звука (мс)',  min:0,  max:150, step:5,    fmt:v=>v.toFixed(0) },
   { key:'NOISE_GATE',    label:'Noise Gate',           min:0,  max:20,  step:0.1,  fmt:v=>v.toFixed(2) },
   { key:'GAIN',          label:'Gain',                 min:0.1,max:5,   step:0.05, fmt:v=>v.toFixed(2) },
@@ -1093,11 +1045,8 @@ function buildSettingsUI() {
     inp.oninput = () => {
       Cfg[spec.key] = parseFloat(inp.value);
       val.textContent = spec.fmt(Cfg[spec.key]);
-      if (spec.key === 'VIEW_ROT_Z') {
-        if (camera) {
-          const rz = Cfg.VIEW_ROT_Z * Math.PI/180;
-          // Применяем вращение к камере (упрощённо)
-        }
+      if (spec.key === 'VIEW_ROT_Z' && camera) {
+        camState.apply();
       }
     };
     row.append(lab, inp, val); root.appendChild(row);
@@ -1145,26 +1094,63 @@ document.getElementById('btn-export').onclick = () => {
 };
 
 /* ============================================================
-   14. BOOT
+   13. BOOT — ИСПРАВЛЕННЫЙ ПОРЯДОК
    ============================================================ */
 async function boot() {
-  resize2d(); resize3d(); 
-  initThreeJS();
+  // 1. СНАЧАЛА ДАТЧИКИ — самое важное
+  try {
+    const ok = await imu.requestPermission();
+    if (ok) {
+      imu.start();
+      toast('Датчики активны. ОБНУЛИТЬ над целью.', 4000);
+    } else {
+      toast('Нет разрешения на датчики — SIM режим.', 4000);
+      state.source = 'sim'; UI.srcBtn.textContent = 'SIM';
+    }
+  } catch (e) {
+    console.error('IMU error:', e);
+    toast('Ошибка датчиков: ' + e.message, 5000);
+    state.source = 'sim'; UI.srcBtn.textContent = 'SIM';
+  }
   
-  const ok = await imu.requestPermission();
-  if (ok) { imu.start(); toast('Датчики активны.', 3000); }
-  else { toast('Нет разрешения на датчики — SIM.', 4000); state.source='sim'; UI.srcBtn.textContent='SIM'; }
-  try { await audio.start(); } catch(e) { toast('Микрофон недоступен.', 4000); }
+  // 2. Микрофон
+  try {
+    await audio.start();
+  } catch (e) {
+    console.error('Audio error:', e);
+    toast('Микрофон недоступен.', 4000);
+  }
+  
+  // 3. Three.js — ПОСЛЕДНИМ, чтобы не блокировать датчики
+  resize2d(); resize3d();
+  try {
+    if (typeof THREE === 'undefined') {
+      throw new Error('Three.js не загружен');
+    }
+    initThreeJS();
+    console.log('3D initialized OK');
+  } catch (e) {
+    console.error('3D init failed:', e);
+    threeJSAvailable = false;
+    toast('3D недоступен: ' + e.message + ' — работает 2D.', 7000);
+    state.view = '2d';
+    UI.viewBtn.textContent = '3D';
+    canvas2d.style.display = 'block';
+    canvas3d.style.display = 'none';
+  }
+  
+  // 4. Запуск основного цикла
+  requestAnimationFrame(tick);
+  
   showHint(
-    'v11 · VOXEL + DECONVOLUTION:\n' +
+    'v11.1 · VOXEL:\n' +
     '1) ОБНУЛ над целью\n' +
     '2) Взмахи = X, наклоны = Y\n' +
-    '3) VOXEL → 3D-столбики\n' +
+    '3) VOXEL → перестроить модель\n' +
     '4) Настройки → Wiener, Кригинг\n' +
-    '5) СТОП = фиксация',
+    '5) Drag = вращение, pinch = зум',
     11000
   );
-  requestAnimationFrame(tick);
 }
 boot();
 window.addEventListener('orientationchange', () => { setTimeout(() => { resize2d(); resize3d(); }, 300); });
