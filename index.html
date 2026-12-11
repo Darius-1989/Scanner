@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
-<title>Томограф · Pinpoint v4</title>
+<title>Томограф · Pinpoint v5</title>
 <style>
   :root { --bar:#0d0d14; }
   * { box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent; }
@@ -28,8 +28,6 @@
   #bottombar #btn-zero { background:#25701f; border-color:#3a9032; }
   #bottombar #btn-settings { background:#333; }
   #bottombar #btn-src { background:#0d4a6a; border-color:#1a6a9a; }
-  #bottombar #btn-fit { background:#5a5a20; border-color:#8a8a30; }
-  
   #hint { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
     background:rgba(0,0,0,.85); padding:14px 20px; border-radius:8px; text-align:center;
     font-size:14px; color:#8cf; display:none; z-index:50; pointer-events:none; }
@@ -76,7 +74,6 @@
   <div id="bottombar">
     <button id="btn-src">PINPOINT</button>
     <button id="btn-view">3D</button>
-    <button id="btn-fit">FIT</button>
     <button id="btn-zero">ОБНУЛИТЬ</button>
     <button id="btn-stop">СТОП</button>
     <button id="btn-settings">НАСТР.</button>
@@ -110,22 +107,21 @@
    CONFIG
    ============================================================ */
 const DEFAULT_CFG = {
-  N: 100,                    // Плотнее сетка
-  SCAN_SIZE: 80.0,           // Больше зона сканирования (±40 см)
+  N: 100,                    // Оптимальное разрешение (100x100)
+  SCAN_SIZE: 60.0,           // 60 см (±30 см)
   SHAFT_CM: 40.0,
   BODY_HZ: 0.35,
-  PITCH_GAIN: 1.0,
+  PITCH_GAIN: 2.0,           // Увеличен по умолчанию для правильного соотношения сторон!
   PITCH_INV: false,
   YAW_SIGN: 1,
-  NOISE_GATE: 0.02,          // Чуть выше порог, чтобы убрать шум
+  NOISE_GATE: 0.02,
   GAIN: 1.0,
-  GAMMA: 1.2,                // Мягче гамма для 3D
-  SHARPEN: 0.8, 
-  BLUR: 1.2,                 // Больше сглаживания
+  GAMMA: 1.2,
+  SHARPEN: 0.6, 
+  BLUR: 1.0,
   INV_X: false, INV_Y: false,
   F_FERROUS: [200, 500], F_COLOR: [500, 900], F_FOIL: [900, 2000],
   MOUNT_DIR: 'up',
-  AUTO_FIT: true,            // Авто-зум под объект
 };
 const Cfg = JSON.parse(JSON.stringify(DEFAULT_CFG));
 (function loadCfg() {
@@ -212,17 +208,18 @@ function getCoilVector() {
 }
 
 /* ============================================================
-   ENGINE (Улучшенный)
+   ENGINE
    ============================================================ */
 class TomographyEngine {
   constructor() { this.N = Cfg.N; this.reset(); }
   reset() {
     const n = this.N*this.N;
     this.gridSig  = new Float32Array(n);
+    this.gridAvg  = new Float32Array(n);
+    this.gridHits = new Int32Array(n);
     this.gridFreq = new Float32Array(n);
     this.trail    = new Float32Array(n);
     this.curGx = this.curGy = this.N >> 1;
-    this.bounds = { minX: 999, maxX: -999, minY: 999, maxY: -999 };
   }
   getGridCoords(cx, cy) {
     const half = Cfg.SCAN_SIZE/2;
@@ -233,39 +230,43 @@ class TomographyEngine {
     ];
   }
   _trailDecay() { const t = this.trail; for (let i = 0; i < t.length; i++) t[i] *= 0.98; }
-  _splat(gx, gy, sig, freq, realX, realY) {
+  _splat(gx, gy, sig, freq) {
     const N = this.N;
     if (sig < Cfg.NOISE_GATE) { this._trailDecay(); return false; }
     
-    // Обновляем границы для авто-зума
-    this.bounds.minX = Math.min(this.bounds.minX, realX);
-    this.bounds.maxX = Math.max(this.bounds.maxX, realX);
-    this.bounds.minY = Math.min(this.bounds.minY, realY);
-    this.bounds.maxY = Math.max(this.bounds.maxY, realY);
-
     this._trailDecay();
     this.trail[gy*N+gx] = Math.max(this.trail[gy*N+gx], Math.min(1, sig*0.5));
     
-    // Радиус пятна увеличен (3x3 вместо 2x2) + Гаусс
+    // Радиус пятна 3x3, чтобы сглаживать иглы
     const rad = 3;
     for (let dy = -rad; dy <= rad; dy++) for (let dx = -rad; dx <= rad; dx++) {
       const nx = gx+dx, ny = gy+dy;
       if (nx < 0 || nx >= N || ny < 0 || ny >= N) continue;
-      const w = Math.exp(-(dx*dx + dy*dy)/6.0); // Шире колокол
-      if (w < 0.05) continue;
+      const w = Math.exp(-(dx*dx + dy*dy)/6.0);
+      if (w < 0.1) continue;
       const splat = sig * w;
       const idx = ny*N+nx;
       
-      // Экспоненциальное сглаживание вместо резкого max
-      this.gridSig[idx] = this.gridSig[idx] * 0.6 + splat * 0.4;
-      if (freq > 0) this.gridFreq[idx] = this.gridFreq[idx] * 0.8 + freq * 0.2;
+      const prevMax = this.gridSig[idx];
+      const n = this.gridHits[idx] + 1;
+      const newAvg = (this.gridAvg[idx] * (n - 1) + splat) / n;
+      const newMax = Math.max(prevMax, splat);
+      
+      // Накопление: 70% от пика, 30% от среднего
+      this.gridSig[idx] = newMax * 0.7 + newAvg * 0.3;
+      this.gridAvg[idx] = newAvg;
+      this.gridHits[idx] = n;
+      
+      if (freq > 0 && splat > 0.5 * newMax) {
+          this.gridFreq[idx] = this.gridFreq[idx] * 0.8 + freq * 0.2;
+      }
     }
     return true;
   }
   addSampleXY(signal, freq, cx, cy) {
     const [gx, gy] = this.getGridCoords(Cfg.INV_X ? -cx : cx, Cfg.INV_Y ? -cy : cy);
     this.curGx = gx; this.curGy = gy;
-    return this._splat(gx, gy, Math.max(0, signal)*Cfg.GAIN, freq, cx, cy);
+    return this._splat(gx, gy, Math.max(0, signal)*Cfg.GAIN, freq);
   }
   processForDisplay() {
     const N = this.N, total = N*N, g = this.gridSig;
@@ -274,9 +275,12 @@ class TomographyEngine {
     if (mx <= 0) return new Float32Array(total);
     const norm = new Float32Array(total), rng = mx - mn;
     for (let i = 0; i < total; i++) norm[i] = rng > 1e-6 ? (g[i]-mn)/rng : 0;
+    
+    // Легкое размытие убирает шум, но оставляет форму
     if (Cfg.BLUR > 0.05) gaussianBlur2D(norm, N, Cfg.BLUR);
     const gam = Math.max(0.2, Cfg.GAMMA);
     for (let i = 0; i < total; i++) norm[i] = Math.pow(Math.max(0, norm[i]), gam);
+    
     if (Cfg.SHARPEN > 0.05) {
       const blur = new Float32Array(norm); gaussianBlur2D(blur, N, 1.0);
       for (let i = 0; i < total; i++)
@@ -285,7 +289,7 @@ class TomographyEngine {
     return norm;
   }
   exportJSON() {
-    return { ts: Date.now(), cfg: Cfg, N: this.N, bounds: this.bounds,
+    return { ts: Date.now(), cfg: Cfg, N: this.N,
       signal: Array.from(this.gridSig), freq: Array.from(this.gridFreq) };
   }
 }
@@ -316,7 +320,7 @@ function gaussianBlur2D(arr, N, sigma) {
 }
 
 /* ============================================================
-   AUDIO (Сглаженное)
+   AUDIO (Стабильный)
    ============================================================ */
 const audio = {
   ctx:null, analyser:null, stream:null, freqBuf:null, timeBuf:null, running:false,
@@ -329,7 +333,7 @@ const audio = {
     this.ctx = new (window.AudioContext || window.webkitAudioContext)();
     const src = this.ctx.createMediaStreamSource(this.stream);
     this.analyser = this.ctx.createAnalyser();
-    this.analyser.fftSize = 2048;
+    this.analyser.fftSize = 4096; // Лучше разрешение по частоте
     this.analyser.smoothingTimeConstant = 0;
     src.connect(this.analyser);
     this.freqBuf = new Float32Array(this.analyser.frequencyBinCount);
@@ -354,10 +358,11 @@ const audio = {
     const snr = pDb - acc/Math.max(1, cnt);
     let peakF = (snr > 10 && pDb > -60) ? pIdx*binHz : 0;
     
-    // Сглаживание
     this.smoothedRms = this.smoothedRms * 0.7 + rms * 0.3;
     if (peakF > 0) {
         this.smoothedFreq = this.smoothedFreq === 0 ? peakF : this.smoothedFreq * 0.85 + peakF * 0.15;
+    } else {
+        this.smoothedFreq *= 0.98; // Медленно забываем частоту, если сигнал пропал
     }
     
     return { rms: this.smoothedRms, freq: this.smoothedFreq };
@@ -365,7 +370,7 @@ const audio = {
 };
 
 /* ============================================================
-   IMU (Pitch → Y + Yaw → X)
+   IMU
    ============================================================ */
 const imu = {
   hasData: false, q_cur: [0,0,0,1], q_ref: null,
@@ -483,12 +488,12 @@ function render2D() {
 }
 
 /* ============================================================
-   3D VIEW (Auto-Crop / Auto-Zoom)
+   3D VIEW (Без FIT, классический зум)
    ============================================================ */
 const canvas3d = document.getElementById('view3d');
 const gl = canvas3d.getContext('webgl', { antialias:true, alpha:true });
 let glProg, glAPos, glAUV, glUTex, glVbo, glIbo, glTex;
-const view3d = { rotX:-60, rotY:30, zoom:1.0, baseXY:null, uv:null, tris:null, fitScale: 1.0, fitOffsetX: 0, fitOffsetY: 0 };
+const view3d = { rotX:-60, rotY:30, zoom:1.0, baseXY:null, uv:null, tris:null };
 
 function initGL() {
   const vsSrc = `attribute vec2 aPos; attribute vec2 aUV; varying vec2 vUV;
@@ -539,26 +544,7 @@ function rebuildMesh(norm) {
   const N = Cfg.N;
   const canvasH = canvas3d.height/dpr, canvasW = canvas3d.width/dpr;
   const halfW = canvasW/2, halfH = canvasH/2;
-  
-  // FIT: вычисляем bounding box по данным
-  if (Cfg.AUTO_FIT) {
-    let minX = 999, maxX = -999, minY = 999, maxY = -999;
-    for (let gx = 0; gx < N; gx++) for (let gy = 0; gy < N; gy++) {
-      if (norm[gy*N+gx] > 0.1) {
-         minX = Math.min(minX, gx); maxX = Math.max(maxX, gx);
-         minY = Math.min(minY, gy); maxY = Math.max(maxY, gy);
-      }
-    }
-    if (maxX > minX && maxY > minY) {
-      const rangeX = maxX - minX, rangeY = maxY - minY;
-      const scaleF = Math.max(1.0, Math.min(80 / (rangeX+1), 80 / (rangeY+1)));
-      view3d.fitScale = scaleF;
-      view3d.fitOffsetX = (minX + maxX)/2 - N/2;
-      view3d.fitOffsetY = (minY + maxY)/2 - N/2;
-    }
-  }
-
-  const scale = (Math.min(canvasW, canvasH) / Cfg.SCAN_SIZE) * 0.8 * view3d.zoom * view3d.fitScale;
+  const scale = (Math.min(canvasW, canvasH) / Cfg.SCAN_SIZE) * 0.8 * view3d.zoom;
   const zscale = Cfg.SCAN_SIZE * 0.4;
   const z = new Float32Array(N*N);
   for (let k = 0; k < N*N; k++) z[k] = norm[k] * zscale;
@@ -570,9 +556,7 @@ function rebuildMesh(norm) {
   const camDist = 150;
   
   for (let k = 0; k < N*N; k++) {
-    const x = (bx[k*2] - view3d.fitOffsetX * (Cfg.SCAN_SIZE/N));
-    const y = (bx[k*2+1] - view3d.fitOffsetY * (Cfg.SCAN_SIZE/N));
-    const zk = z[k];
+    const x = bx[k*2], y = bx[k*2+1], zk = z[k];
     const x1 = x*cy + zk*sy, z1 = -x*sy + zk*cy;
     const y2 = y*cx - z1*sx, z2 = y*sx + z1*cx;
     const persp = camDist / Math.max(camDist - z2, 10);
@@ -628,27 +612,60 @@ function draw3D() {
 }
 
 (function bind3dControls() {
-  let dragging = false, lastX = 0, lastY = 0;
-  canvas3d.addEventListener('pointerdown', (e) => {
-    dragging = true; lastX = e.clientX; lastY = e.clientY;
-    canvas3d.setPointerCapture(e.pointerId);
+  let isDragging = false, lastX = 0, lastY = 0, lastDist = 0;
+
+  // Вращение (мышь)
+  canvas3d.addEventListener('mousedown', (e) => {
+    isDragging = true; lastX = e.clientX; lastY = e.clientY;
   });
-  canvas3d.addEventListener('pointermove', (e) => {
-    if (!dragging) return;
-    // Натуральное вращение (вправо тянем - модель крутится вправо)
+  window.addEventListener('mousemove', (e) => {
+    if (!isDragging) return;
     view3d.rotY += (e.clientX - lastX) * 0.6;
     view3d.rotX -= (e.clientY - lastY) * 0.6;
     view3d.rotX = Math.max(-89, Math.min(89, view3d.rotX));
     lastX = e.clientX; lastY = e.clientY;
   });
-  canvas3d.addEventListener('pointerup', (e) => {
-    dragging = false;
-    try { canvas3d.releasePointerCapture(e.pointerId); } catch(_){}
+  window.addEventListener('mouseup', () => { isDragging = false; });
+
+  // Вращение и зум (тач)
+  canvas3d.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 1) {
+      isDragging = true;
+      lastX = e.touches[0].clientX; lastY = e.touches[0].clientY;
+    } else if (e.touches.length === 2) {
+      isDragging = false;
+      lastDist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+    }
+  }, {passive: false});
+
+  canvas3d.addEventListener('touchmove', (e) => {
+    if (e.touches.length === 1 && isDragging) {
+      view3d.rotY += (e.touches[0].clientX - lastX) * 0.6;
+      view3d.rotX -= (e.touches[0].clientY - lastY) * 0.6;
+      view3d.rotX = Math.max(-89, Math.min(89, view3d.rotX));
+      lastX = e.touches[0].clientX; lastY = e.touches[0].clientY;
+      e.preventDefault();
+    } else if (e.touches.length === 2) {
+      const dist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+      if (lastDist > 0) {
+        view3d.zoom *= (dist / lastDist);
+        view3d.zoom = Math.max(0.2, Math.min(10, view3d.zoom));
+      }
+      lastDist = dist;
+      e.preventDefault();
+    }
+  }, {passive: false});
+
+  canvas3d.addEventListener('touchend', (e) => {
+    if (e.touches.length === 0) isDragging = false;
+    if (e.touches.length < 2) lastDist = 0;
   });
+
+  // Зум (колесо)
   canvas3d.addEventListener('wheel', (e) => {
     e.preventDefault();
     view3d.zoom *= e.deltaY < 0 ? 1.15 : 0.87;
-    view3d.zoom = Math.max(0.3, Math.min(10, view3d.zoom));
+    view3d.zoom = Math.max(0.2, Math.min(10, view3d.zoom));
   }, { passive:false });
 })();
 
@@ -671,7 +688,6 @@ const UI = {
   hint: document.getElementById('hint'),
   srcBtn: document.getElementById('btn-src'),
   viewBtn: document.getElementById('btn-view'),
-  fitBtn: document.getElementById('btn-fit'),
   zero: document.getElementById('btn-zero'),
   stop: document.getElementById('btn-stop'),
   settings: document.getElementById('btn-settings'),
@@ -687,11 +703,6 @@ function showHint(msg, ms = 4000) {
   clearTimeout(UI.hint._t); UI.hint._t = setTimeout(() => UI.hint.classList.remove('show'), ms);
 }
 
-UI.fitBtn.onclick = () => {
-  Cfg.AUTO_FIT = !Cfg.AUTO_FIT;
-  UI.fitBtn.style.background = Cfg.AUTO_FIT ? '#5a5a20' : '#1a1a24';
-  toast(Cfg.AUTO_FIT ? 'Авто-зум ВКЛ' : 'Авто-зум ВЫКЛ');
-};
 UI.srcBtn.onclick = () => {
   state.source = state.source === 'pinpoint' ? 'sim' : 'pinpoint';
   UI.srcBtn.textContent = state.source === 'pinpoint' ? 'PINPOINT' : 'SIM';
@@ -801,7 +812,7 @@ function tick() {
 const SETTINGS_SPEC = [
   { key:'SHAFT_CM',   label:'Длина штанги (см)', min:20, max:100, step:1,    fmt:v=>v.toFixed(0) },
   { key:'SCAN_SIZE',  label:'Размер сетки (см)', min:40, max:150, step:5,    fmt:v=>v.toFixed(0) },
-  { key:'PITCH_GAIN', label:'Pitch → Y усилитель',min:0.2,max:4,  step:0.1,  fmt:v=>v.toFixed(1) },
+  { key:'PITCH_GAIN', label:'Pitch → Y усилитель',min:0.5,max:5,  step:0.1,  fmt:v=>v.toFixed(1) },
   { key:'BODY_HZ',    label:'ФНЧ обхода (Hz)',   min:0.1, max:1,  step:0.05, fmt:v=>v.toFixed(2) },
   { key:'NOISE_GATE', label:'Noise Gate',        min:0,  max:20,  step:0.1,  fmt:v=>v.toFixed(2) },
   { key:'GAIN',       label:'Gain',              min:0.1,max:5,   step:0.05, fmt:v=>v.toFixed(2) },
@@ -813,7 +824,6 @@ const CHECKBOX_SPEC = [
   { key:'INV_X',      label:'Инверсия X' },
   { key:'INV_Y',      label:'Инверсия Y' },
   { key:'PITCH_INV',  label:'Pitch вверх = Y− (инверсия)' },
-  { key:'AUTO_FIT',   label:'Авто-зум под объект' },
 ];
 const MOUNT_SPEC = [
   { key:'up', label:'Верх' }, { key:'down', label:'Низ' },
@@ -888,11 +898,11 @@ async function boot() {
   else { toast('Нет разрешения на датчики — SIM.', 4000); state.source = 'sim'; UI.srcBtn.textContent = 'SIM'; }
   try { await audio.start(); } catch (e) { toast('Микрофон недоступен.', 4000); }
   showHint(
-    'PINPOINT v4:\n' +
+    'PINPOINT v5:\n' +
     '1) ОБНУЛИТЬ над целью\n' +
     '2) Взмахи влево-вправо → X\n' +
     '3) Наклоны вверх-вниз → Y\n' +
-    '4) Кнопка FIT подстраивает зум',
+    '4) Для зума используйте 2 пальца',
     10000
   );
   requestAnimationFrame(tick);
