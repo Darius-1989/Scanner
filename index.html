@@ -3,10 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
-<title>Томограф · v16 (AR via model-viewer)</title>
+<title>Томограф · v14.1</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
   html,body{height:100%;overflow:hidden;background:#05050a;color:#ddd;font:13px/1.2 sans-serif;user-select:none}
+  
   #app{display:flex;flex-direction:column;height:100dvh;position:fixed;top:0;left:0;right:0;bottom:0;overflow:hidden}
   
   #topbar{background:#0d0d14;flex:0 0 auto;display:flex;align-items:center;padding:6px;gap:4px;
@@ -28,7 +29,6 @@
   #btn-stop{background:#b02020!important;border-color:#d04040!important}
   #btn-zero{background:#25701f!important;border-color:#3a9032!important}
   #btn-iso{background:#6a4a0d!important;border-color:#9a7a1a!important}
-  #btn-ar{background:#1a5a8a!important;border-color:#2a7ab8!important}
   
   #slider-panel{display:none;position:absolute;bottom:10px;left:10px;right:10px;
     background:rgba(20,20,30,0.85);padding:10px;border-radius:8px;z-index:50;
@@ -58,21 +58,6 @@
   #toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:rgba(30,30,40,.95);
     color:#fff;padding:12px 18px;border-radius:8px;font-size:13px;max-width:90vw;text-align:center;z-index:300;
     box-shadow:0 4px 20px rgba(0,0,0,.5);display:none;pointer-events:none}
-
-  /* AR OVERLAY */
-  #ar-overlay{display:none;position:fixed;inset:0;z-index:400;background:#111}
-  #ar-overlay.active{display:block}
-  #ar-overlay model-viewer{width:100%;height:100%;background:#111;--poster-color:transparent}
-  #ar-overlay .close-ar{position:absolute;top:16px;left:16px;width:44px;height:44px;
-    background:rgba(180,32,32,.9);color:#fff;border:1px solid #ff5555;border-radius:50%;
-    font-size:22px;font-weight:bold;cursor:pointer;z-index:401;display:flex;
-    align-items:center;justify-content:center;line-height:1}
-  #ar-overlay .ar-note{position:absolute;top:16px;left:72px;right:16px;padding:10px 14px;
-    background:rgba(0,0,0,.7);border-radius:8px;color:#8cf;font-size:12px;line-height:1.4;z-index:401}
-  #ar-overlay .ar-note.hidden{display:none}
-  #ar-overlay .dl-glb{position:absolute;bottom:16px;left:16px;right:16px;padding:10px;
-    background:rgba(30,60,90,.9);color:#fff;border:1px solid #3a7ab8;border-radius:8px;
-    font-size:13px;font-weight:600;cursor:pointer;z-index:401;text-align:center}
 </style>
 </head>
 <body>
@@ -105,27 +90,13 @@
   </div>
   
   <div id="bottombar">
-    <button id="btn-ar">AR</button>
+    <button id="btn-src">PIN</button>
     <button id="btn-view">3D</button>
     <button id="btn-iso">VOXEL</button>
     <button id="btn-zero">ОБНУЛ</button>
     <button id="btn-stop">СТОП</button>
     <button id="btn-settings">НАСТР</button>
   </div>
-</div>
-
-<!-- AR OVERLAY -->
-<div id="ar-overlay">
-  <button class="close-ar" id="btn-ar-close">✕</button>
-  <div class="ar-note" id="ar-note">Нажмите иконку AR в правом нижнем углу, чтобы разместить модель на реальной поверхности</div>
-  <model-viewer id="ar-mv" alt="Tomogram 3D"
-                ar ar-modes="webxr scene-viewer quick-look"
-                ar-scale="fixed" ar-placement="floor"
-                camera-controls touch-action="pan-y"
-                shadow-intensity="1" exposure="1.0"
-                environment-image="neutral">
-  </model-viewer>
-  <button class="dl-glb" id="btn-dl-glb">💾 Скачать .glb (для AR-приложений)</button>
 </div>
 
 <div id="modal"><div class="sheet">
@@ -144,8 +115,6 @@
 <div id="toast"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/three@0.136.0/build/three.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/three@0.136.0/examples/js/exporters/GLTFExporter.js"></script>
-<script type="module" src="https://unpkg.com/@google/model-viewer@3.5.0/dist/model-viewer.min.js"></script>
 
 <script>
 "use strict";
@@ -281,10 +250,17 @@ class Engine {
     this.trail    = new Float32Array(N*N);
     this.curGx = this.curGy = N >> 1;
     this.coordHistory = [];
+    
     this.scanSize = Cfg.SCAN_SIZE_MIN;
     this.samples = [];
+    
+    this._cachedNormBase = null;
+    this._cachedNormVoxel = null;
     this._normDirty = true;
   }
+
+  getHalfSize() { return this.scanSize / 2; }
+
   getGridCoords(cx, cy) {
     const half = this.scanSize / 2;
     const nx = (cx + half) / this.scanSize;
@@ -294,6 +270,7 @@ class Engine {
       Math.max(0, Math.min(this.N-1, Math.floor(ny * this.N))),
     ];
   }
+
   _trailDecay() { const t = this.trail; for (let i = 0; i < t.length; i++) t[i] *= 0.97; }
 
   addSample(sig, freq, cx, cy) {
@@ -382,7 +359,7 @@ class Engine {
     for (let i = 0; i < total; i++) { const v=g[i]; if (v>mx) mx=v; if (v<mn) mn=v; }
     const norm = new Float32Array(total);
     if (mx <= 0) return norm;
-
+    
     const rng = mx-mn;
     for (let i = 0; i < total; i++) norm[i] = rng > 1e-6 ? (g[i]-mn)/rng : 0;
 
@@ -406,6 +383,7 @@ class Engine {
       for (let i = 0; i < total; i++) norm[i] = Math.max(0, norm[i] + Cfg.SHARPEN*(norm[i]-blur[i]));
     }
 
+    // ФИНАЛЬНАЯ ПЕРЕНОРМИРОВКА (устраняет "потолок")
     let fMax = 0, fMin = Infinity;
     for (let i = 0; i < total; i++) {
       if (norm[i] > fMax) fMax = norm[i];
@@ -413,10 +391,13 @@ class Engine {
     }
     const fRng = fMax - fMin;
     if (fRng > 1e-6) {
-      for (let i = 0; i < total; i++) norm[i] = (norm[i] - fMin) / fRng;
+      for (let i = 0; i < total; i++) {
+        norm[i] = (norm[i] - fMin) / fRng;
+      }
     } else {
       norm.fill(0);
     }
+
     return norm;
   }
 
@@ -650,14 +631,14 @@ function render2D() {
 }
 
 /* ============================================================
-   3D VIEW (как в v15 — Three.js)
+   3D VIEW
    ============================================================ */
 const canvas3d = document.getElementById('view3d');
 let scene = null, camera = null, renderer = null;
 let renderMode = 'heightmap';
 let threeJSAvailable = false;
-let needsRebuild = true;
 let lastRebuildTime = 0;
+let needsRebuild = true;
 let userInteractedCamera = false;
 
 const camState = {
@@ -686,7 +667,7 @@ function initThreeJS() {
   camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 5000);
   camState.apply();
 
-  renderer = new THREE.WebGLRenderer({ canvas: canvas3d, antialias: true, alpha: true, xrCompatible: true });
+  renderer = new THREE.WebGLRenderer({ canvas: canvas3d, antialias: true, alpha: true });
   renderer.setClearColor(0x000000, 0);
   renderer.setSize(w, h, false);
   renderer.setPixelRatio(Math.min(dpr, 2));
@@ -697,30 +678,23 @@ function initThreeJS() {
 
   threeJSAvailable = true;
   bindCameraControls();
-  startRenderLoop();
+  animateThreeJS();
 }
 
-function startRenderLoop() {
-  renderer.setAnimationLoop(() => {
-    if (!arState.active) {
-      renderer.render(scene, camera);
-    }
-  });
+function animateThreeJS() {
+  if (!threeJSAvailable) return;
+  requestAnimationFrame(animateThreeJS);
+  renderer.render(scene, camera);
 }
 
 function bindCameraControls() {
   const dom = canvas3d;
   let dragging = false, lastX = 0, lastY = 0, lastDist = 0;
-
   dom.addEventListener('pointerdown', (e) => {
-    if (e.isPrimary && !arState.active) {
-      dragging = true;
-      lastX = e.clientX; lastY = e.clientY;
-      userInteractedCamera = true;
-    }
+    if (e.isPrimary) { dragging = true; lastX = e.clientX; lastY = e.clientY; userInteractedCamera = true; }
   });
   dom.addEventListener('pointermove', (e) => {
-    if (!dragging || !threeJSAvailable || arState.active) return;
+    if (!dragging || !threeJSAvailable) return;
     const dx = e.clientX - lastX, dy = e.clientY - lastY;
     camState.theta -= dx * 0.008;
     camState.phi -= dy * 0.008;
@@ -732,7 +706,6 @@ function bindCameraControls() {
   dom.addEventListener('pointercancel', () => { dragging = false; });
 
   dom.addEventListener('touchstart', (e) => {
-    if (arState.active) return;
     if (e.touches.length === 2) {
       dragging = false;
       userInteractedCamera = true;
@@ -741,9 +714,7 @@ function bindCameraControls() {
         e.touches[0].clientY - e.touches[1].clientY);
     }
   }, { passive: true });
-
   dom.addEventListener('touchmove', (e) => {
-    if (arState.active) return;
     if (e.touches.length === 2 && threeJSAvailable) {
       const d = Math.hypot(
         e.touches[0].clientX - e.touches[1].clientX,
@@ -755,9 +726,8 @@ function bindCameraControls() {
       e.preventDefault();
     }
   }, { passive: false });
-
   dom.addEventListener('wheel', (e) => {
-    if (!threeJSAvailable || arState.active) return;
+    if (!threeJSAvailable) return;
     e.preventDefault();
     userInteractedCamera = true;
     camState.radius *= (e.deltaY < 0 ? 0.9 : 1.1);
@@ -781,6 +751,7 @@ function clearDataMeshes() {
   });
 }
 
+/* --- HEIGHTMAP (СИНХРОНИЗИРОВАННЫЙ) --- */
 function rebuildHeightmap3D() {
   clearDataMeshes();
   const N = engine.N;
@@ -863,6 +834,7 @@ function rebuildHeightmap3D() {
   scene.add(gridHelper);
 }
 
+/* --- VOXEL --- */
 function rebuildVoxel3D() {
   clearDataMeshes();
   const N = engine.N;
@@ -900,7 +872,7 @@ function rebuildVoxel3D() {
   const mesh = new THREE.InstancedMesh(geo, mat, instances.length);
   const dummy = new THREE.Object3D();
   const color = new THREE.Color();
-
+  
   for (let i = 0; i < instances.length; i++) {
     const inst = instances[i];
     dummy.position.set(inst.x, inst.y, inst.z);
@@ -932,6 +904,7 @@ function draw3D() {
   needsRebuild = false;
 }
 
+/* --- АВТО-ЗУМ --- */
 function autoFitCamera(force) {
   if (!Cfg.AUTO_FIT_CAM && !force) return;
   if (userInteractedCamera) {
@@ -952,6 +925,7 @@ function autoFitCamera(force) {
     targetRadius = Math.max(40, maxRange * 2.5);
   }
 
+  // Плавная интерполяция
   camState.targetX += (targetX - camState.targetX) * 0.05;
   camState.targetZ += (targetZ - camState.targetZ) * 0.05;
   camState.radius += (targetRadius - camState.radius) * 0.05;
@@ -971,183 +945,13 @@ function resize3d() {
 window.addEventListener('resize', () => { resize2d(); resize3d(); });
 
 /* ============================================================
-   AR OVERLAY + GLB EXPORT (новое)
-   ============================================================ */
-const arState = { active: false };
-
-const arOverlay = document.getElementById('ar-overlay');
-const arMv = document.getElementById('ar-mv');
-
-function buildVoxelGLB() {
-  if (engine.samples.length === 0) {
-    toast('Сначала отсканируйте цель', 3000);
-    return null;
-  }
-
-  const scene = new THREE.Scene();
-  const N = engine.N;
-  const norm = engine.process2D(Cfg.BLUR_VOXEL);
-  const SCAN = engine.scanSize;
-  const cellSize = SCAN / N;
-  const step = Math.max(1, Math.floor(N / 100));
-  const maxHeight = SCAN * 0.22;
-  const voxelSize = cellSize * step * 0.85;
-  const half = SCAN / 2;
-
-  // Мерджим все боксы в одну геометрию с vertex colors
-  // Это нужно, т.к. GLTFExporter не поддерживает InstancedMesh с instanceColor
-  const positions = [];
-  const normals = [];
-  const colors = [];
-  const indices = [];
-  let vertexOffset = 0;
-
-  const scaleFactor = 0.01; // см → м для AR
-
-  // 6 граней куба: [normal, 4 vertices]
-  const faces = [
-    { n: [1,0,0],  v: [[.5,-.5,-.5],[.5,.5,-.5],[.5,.5,.5],[.5,-.5,.5]] },   // +X
-    { n: [-1,0,0], v: [[-.5,-.5,.5],[-.5,.5,.5],[-.5,.5,-.5],[-.5,-.5,-.5]] }, // -X
-    { n: [0,1,0],  v: [[-.5,.5,-.5],[.5,.5,-.5],[.5,.5,.5],[-.5,.5,.5]] },   // +Y
-    { n: [0,-1,0], v: [[-.5,-.5,.5],[.5,-.5,.5],[.5,-.5,-.5],[-.5,-.5,-.5]] }, // -Y
-    { n: [0,0,1],  v: [[-.5,-.5,.5],[-.5,.5,.5],[.5,.5,.5],[.5,-.5,.5]] },   // +Z
-    { n: [0,0,-1], v: [[.5,-.5,-.5],[.5,.5,-.5],[-.5,.5,-.5],[-.5,-.5,-.5]] }, // -Z
-  ];
-
-  for (let y = 0; y < N; y += step) {
-    for (let x = 0; x < N; x += step) {
-      const val = norm[y * N + x];
-      if (val < 0.12) continue;
-      const h = Math.max(0.2, val * maxHeight);
-      const px = (-half + (x + 0.5) * cellSize) * scaleFactor;
-      const pz = (-half + (y + 0.5) * cellSize) * scaleFactor;
-      const hh = h * scaleFactor;
-      const py = hh / 2;
-      const ws = voxelSize * scaleFactor;
-
-      const pi = Math.min(255, Math.max(0, Math.round(val * 255)));
-      const r = TOPO_PALETTE[pi*3] / 255;
-      const g = TOPO_PALETTE[pi*3+1] / 255;
-      const b = TOPO_PALETTE[pi*3+2] / 255;
-
-      for (const face of faces) {
-        const startIdx = vertexOffset;
-        for (const v of face.v) {
-          positions.push(px + v[0]*ws, py + v[1]*hh, pz + v[2]*ws);
-          normals.push(face.n[0], face.n[1], face.n[2]);
-          colors.push(r, g, b);
-          vertexOffset++;
-        }
-        indices.push(startIdx, startIdx+1, startIdx+2);
-        indices.push(startIdx, startIdx+2, startIdx+3);
-      }
-    }
-  }
-
-  if (positions.length === 0) { toast('Нет данных для AR', 3000); return null; }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geo.setIndex(indices);
-
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true });
-  const mesh = new THREE.Mesh(geo, mat);
-  scene.add(mesh);
-
-  return scene;
-}
-
-function exportGLB(scene) {
-  return new Promise((resolve, reject) => {
-    const exporter = new THREE.GLTFExporter();
-    exporter.parse(
-      scene,
-      (glb) => {
-        const blob = new Blob([glb], { type: 'model/gltf-binary' });
-        const url = URL.createObjectURL(blob);
-        resolve({ url, blob });
-      },
-      (err) => reject(err),
-      { binary: true }
-    );
-  });
-}
-
-let currentGLBUrl = null;
-let currentGLBBlob = null;
-
-async function openAROverlay() {
-  if (!threeJSAvailable) { toast('3D недоступен', 3000); return; }
-  if (engine.samples.length === 0) { toast('Сначала отсканируйте цель', 3000); return; }
-
-  toast('Генерация AR-модели...', 2000);
-
-  try {
-    const scene = buildVoxelGLB();
-    if (!scene) return;
-
-    const { url, blob } = await exportGLB(scene);
-
-    if (currentGLBUrl) URL.revokeObjectURL(currentGLBUrl);
-    currentGLBUrl = url;
-    currentGLBBlob = blob;
-
-    arMv.src = url;
-    arState.active = true;
-    arOverlay.classList.add('active');
-
-    // Ждём загрузки модели в model-viewer
-    arMv.addEventListener('load', () => {
-      document.getElementById('ar-note').classList.remove('hidden');
-    }, { once: true });
-
-  } catch (e) {
-    console.error('GLB export error:', e);
-    toast('Ошибка экспорта: ' + (e.message || e), 4000);
-  }
-}
-
-function closeAROverlay() {
-  arState.active = false;
-  arOverlay.classList.remove('active');
-  arMv.src = '';
-}
-
-document.getElementById('btn-ar').onclick = () => {
-  if (arState.active) {
-    closeAROverlay();
-  } else {
-    openAROverlay();
-  }
-};
-
-document.getElementById('btn-ar-close').onclick = (e) => {
-  e.stopPropagation();
-  closeAROverlay();
-};
-
-document.getElementById('btn-dl-glb').onclick = () => {
-  if (!currentGLBBlob) { toast('Нет модели для сохранения', 2000); return; }
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(currentGLBBlob);
-  a.download = `tomogram_${Date.now()}.glb`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  toast('GLB сохранён. Откройте его в Google "3D Viewer"', 4000);
-};
-
-/* ============================================================
    STATE + UI
    ============================================================ */
 const engine = new Engine();
 const state = {
-  view: '3d',
-  scanState: 'idle',
+  view: '3d', source: 'pinpoint', scanState: 'idle',
   sim: { x:0, y:0, sig:0, freq:0, active:true },
   isAndroid: /Android/i.test(navigator.userAgent),
-  useSimulation: false,
 };
 
 const UI = {
@@ -1158,7 +962,7 @@ const UI = {
   state: document.getElementById('lbl-state'),
   debug: document.getElementById('lbl-debug'),
   hint: document.getElementById('hint'),
-  arBtn: document.getElementById('btn-ar'),
+  srcBtn: document.getElementById('btn-src'),
   viewBtn: document.getElementById('btn-view'),
   isoBtn: document.getElementById('btn-iso'),
   zero: document.getElementById('btn-zero'),
@@ -1202,6 +1006,10 @@ UI.slVoxel.oninput = (e) => {
 UI.slBase.value = Cfg.BLUR_BASE;
 UI.slVoxel.value = Cfg.BLUR_VOXEL;
 
+UI.srcBtn.onclick = () => {
+  state.source = state.source === 'pinpoint' ? 'sim' : 'pinpoint';
+  UI.srcBtn.textContent = state.source === 'pinpoint' ? 'PIN' : 'SIM';
+};
 UI.viewBtn.onclick = () => {
   state.view = state.view === '3d' ? '2d' : '3d';
   UI.viewBtn.textContent = state.view === '3d' ? '3D' : '2D';
@@ -1211,7 +1019,7 @@ UI.viewBtn.onclick = () => {
   if (state.view === '3d' && threeJSAvailable) resize3d();
 };
 UI.isoBtn.onclick = () => {
-  if (!threeJSAvailable) return;
+  if (!threeJSAvailable) { toast('3D недоступен', 4000); return; }
   if (state.view === '2d') {
     state.view = '3d'; UI.viewBtn.textContent = '3D';
     canvas2d.style.display='none'; canvas3d.style.display='block';
@@ -1253,7 +1061,7 @@ UI.zero.onclick = () => {
 };
 
 window.addEventListener('mousemove', (e) => {
-  if (!state.useSimulation) return;
+  if (state.source !== 'sim') return;
   const w = window.innerWidth, h = window.innerHeight;
   state.sim.x = (e.clientX/w - 0.5) * 80;
   state.sim.y = (0.5 - e.clientY/h) * 80;
@@ -1287,13 +1095,12 @@ function finishProfile(now) {
 
 let lastAudio = { rms:0, freq:0 };
 let frameCount = 0;
-
 function tick() {
   const now = performance.now();
   if (audio.running) lastAudio = audio.read();
 
   let sig, freq, coilX = 0, coilY = 0;
-  if (!state.useSimulation) {
+  if (state.source === 'pinpoint') {
     sig = lastAudio.rms; freq = lastAudio.freq;
     [coilX, coilY] = imu.update();
   } else {
@@ -1313,14 +1120,14 @@ function tick() {
     engine._trailDecay();
   }
 
-  UI.sig.textContent = Math.min(100, sig * (state.useSimulation ? 20 : 500)).toFixed(0) + ' %';
+  UI.sig.textContent = Math.min(100, sig * (state.source === 'pinpoint' ? 500 : 20)).toFixed(0) + ' %';
   UI.freq.textContent = freq.toFixed(0) + ' Hz';
   UI.yaw.textContent = 'ψ' + imu.deg(imu.psi) + '°';
   UI.pitch.textContent = 'β' + imu.deg(imu.beta) + '°';
   UI.state.textContent = { idle:'ЖДУ', recording:'ЗАПИСЬ', frozen:'СТОП' }[state.scanState] || state.scanState;
 
   if ((frameCount++ & 3) === 0) {
-    if (!state.useSimulation) {
+    if (state.source === 'pinpoint') {
       if (!imu.hasData) UI.debug.textContent = `НЕТ ДАТЧИКОВ · e:${imu.eventCount}`;
       else if (!imu.q_ref) UI.debug.textContent = `Датчики OK (${imu.eventCount}) · ОБНУЛИТЬ`;
       else UI.debug.textContent = `${imu.magValid?'MAG':'GYR'} X=${coilX.toFixed(1)} Y=${coilY.toFixed(1)} · поле:${engine.scanSize}см | ${renderMode}`;
@@ -1329,14 +1136,13 @@ function tick() {
     }
   }
 
-  if (!arState.active) {
-    if (state.view === '2d') {
-      render2D();
-    } else {
-      draw3D();
-      if ((frameCount & 15) === 0) {
-        autoFitCamera(false);
-      }
+  if (state.view === '2d') {
+    render2D();
+  } else {
+    draw3D();
+    // Плавный авто-фокус раз в ~0.5 сек
+    if ((frameCount & 15) === 0) {
+      autoFitCamera(false);
     }
   }
 
@@ -1436,9 +1242,9 @@ async function boot() {
   try {
     const ok = await imu.requestPermission();
     if (ok) { imu.start(); toast('Датчики активны. ОБНУЛИТЬ над целью.', 4000); }
-    else { toast('Нет разрешения на датчики — SIM.', 4000); state.useSimulation = true; }
+    else { toast('Нет разрешения — SIM.', 4000); state.source = 'sim'; UI.srcBtn.textContent = 'SIM'; }
   } catch (e) {
-    state.useSimulation = true;
+    state.source = 'sim'; UI.srcBtn.textContent = 'SIM';
   }
 
   try { await audio.start(); } catch (e) { toast('Микрофон недоступен.', 4000); }
@@ -1463,12 +1269,13 @@ async function boot() {
   requestAnimationFrame(tick);
 
   showHint(
-    'v16 · AR через model-viewer:\n' +
-    '1) Отсканируйте цель\n' +
-    '2) Нажмите AR — откроется 3D-модель\n' +
-    '3) В модели тапните иконку AR\n' +
-    '4) Наведите на пол и разместите',
-    12000
+    'v14.1 · PEAKS/VOXEL:\n' +
+    '1) ОБНУЛ над целью\n' +
+    '2) Взмахи = X, наклоны = Y\n' +
+    '3) VOXEL → 3D-столбики\n' +
+    '4) PEAKS → пики + сетка\n' +
+    '5) Модель прозрачна на 20%',
+    11000
   );
 }
 boot();
