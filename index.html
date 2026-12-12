@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
-<title>Томограф · v15.1 (AR fix)</title>
+<title>Томограф · v15.2 (AR fix)</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
   html,body{height:100%;overflow:hidden;background:#05050a;color:#ddd;font:13px/1.2 sans-serif;user-select:none}
@@ -681,7 +681,8 @@ function initThreeJS() {
   camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 5000);
   camState.apply();
 
-  renderer = new THREE.WebGLRenderer({ canvas: canvas3d, antialias: true, alpha: true });
+  // ★ ИСПРАВЛЕНО: добавляем xrCompatible: true
+  renderer = new THREE.WebGLRenderer({ canvas: canvas3d, antialias: true, alpha: true, xrCompatible: true });
   renderer.setClearColor(0x000000, 0);
   renderer.setSize(w, h, false);
   renderer.setPixelRatio(Math.min(dpr, 2));
@@ -696,7 +697,6 @@ function initThreeJS() {
   startRenderLoop();
 }
 
-// ★ ИСПРАВЛЕНО: один цикл, один render, без дублирования
 function startRenderLoop() {
   renderer.setAnimationLoop((time, frame) => {
     if (arState.active && frame) {
@@ -996,12 +996,21 @@ async function enterAR() {
   if (!threeJSAvailable || !renderer.xr) { toast('3D не готов', 4000); return; }
   if (arState.active) return;
 
-  // Проверка поддержки immersive-ar
+  // ★ КЛЮЧЕВОЕ ИСПРАВЛЕНИЕ: обходной путь для Android Chrome
+  // Принудительно заставляем Three.js использовать XRWebGLLayer
+  // вместо XRProjectionLayer, который ломается на Android
+  try {
+    delete XRWebGLBinding.prototype.createProjectionLayer;
+    delete XRRenderState.prototype.layers;
+    console.log('WebXR: Применён обходной путь для Android (XRWebGLLayer)');
+  } catch (e) {
+    console.warn('WebXR workaround failed:', e);
+  }
+
   let supported = false;
   try { supported = await navigator.xr.isSessionSupported('immersive-ar'); } catch(e){}
   if (!supported) { toast('AR не поддерживается на этом устройстве', 5000); return; }
 
-  // Проверяем что есть данные для модели
   if (engine.samples.length === 0) {
     toast('Сначала отсканируйте цель', 4000);
     return;
@@ -1021,7 +1030,6 @@ async function enterAR() {
     arState.viewerSpace = await session.requestReferenceSpace('viewer');
     arState.hitTestSource = await session.requestHitTestSource({ space: arState.viewerSpace });
 
-    // Reticle
     const ringGeo = new THREE.RingGeometry(0.15, 0.18, 32).rotateX(-Math.PI / 2);
     const ringMat = new THREE.MeshBasicMaterial({ color: 0x00ffcc, side: THREE.DoubleSide, transparent: true, opacity: 0.8 });
     arState.reticle = new THREE.Mesh(ringGeo, ringMat);
@@ -1068,7 +1076,6 @@ function onAREnd() {
   arState.anchor = null;
   arState.isPlaced = false;
 
-  // Удаляем модель из сцены (но не сам engine)
   if (arState.modelGroup) {
     scene.remove(arState.modelGroup);
     arState.modelGroup = null;
@@ -1084,7 +1091,6 @@ function onAREnd() {
   canvas3d.removeEventListener('touchmove', onARTouchMove);
   canvas3d.removeEventListener('touchend', onARTouchEnd);
 
-  // Восстанавливаем обычный вид
   needsRebuild = true;
   lastRebuildTime = 0;
   toast('AR завершён');
@@ -1095,14 +1101,12 @@ function onARSelect(event) {
 
   const hitPose = arState.lastHitPose;
 
-  // Создаём якорь
   arState.session.createAnchor(hitPose.transform).then(anchor => {
     arState.anchor = anchor;
 
     const model = buildARModel();
     if (!model) { toast('Нет данных для AR', 3000); return; }
 
-    // Позиционируем группу в точке попадания
     model.position.set(
       hitPose.transform.position.x,
       hitPose.transform.position.y,
@@ -1115,7 +1119,6 @@ function onARSelect(event) {
       hitPose.transform.orientation.w
     );
 
-    // Масштаб: модель в см, WebXR в метрах → 1 см = 0.01 м
     model.scale.set(0.01, 0.01, 0.01);
 
     arState.modelGroup = model;
@@ -1182,7 +1185,6 @@ function buildARModel() {
   if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   group.add(mesh);
 
-  // Плоская сетка под моделью
   const gridHelper = new THREE.GridHelper(SCAN, 20, 0x777777, 0x333333);
   gridHelper.position.y = -0.1;
   group.add(gridHelper);
@@ -1195,7 +1197,6 @@ function onXRFrame(time, frame) {
 
   const refSpace = arState.refSpace;
 
-  // Hit test для ретикла
   if (!arState.isPlaced) {
     const hitTestResults = frame.getHitTestResults(arState.hitTestSource);
     if (hitTestResults.length > 0) {
@@ -1217,7 +1218,6 @@ function onXRFrame(time, frame) {
     }
   }
 
-  // Обновляем позицию модели по якорю (если он есть)
   if (arState.anchor && arState.modelGroup) {
     const anchorPose = frame.getPose(arState.anchor.anchorSpace, refSpace);
     if (anchorPose) {
@@ -1234,7 +1234,6 @@ function onXRFrame(time, frame) {
       );
     }
   }
-  // renderer.render вызывается в startRenderLoop()
 }
 
 /* --- Жесты в AR --- */
@@ -1293,7 +1292,7 @@ const state = {
   scanState: 'idle',
   sim: { x:0, y:0, sig:0, freq:0, active:true },
   isAndroid: /Android/i.test(navigator.userAgent),
-  useSimulation: false,   // ★ ИСПРАВЛЕНО: явный флаг вместо отсутствующего source
+  useSimulation: false,
 };
 
 const UI = {
@@ -1467,7 +1466,6 @@ function tick() {
   if (audio.running) lastAudio = audio.read();
 
   let sig, freq, coilX = 0, coilY = 0;
-  // ★ ИСПРАВЛЕНО: используем useSimulation, а не несуществующий source
   if (!state.useSimulation) {
     sig = lastAudio.rms; freq = lastAudio.freq;
     [coilX, coilY] = imu.update();
@@ -1504,7 +1502,6 @@ function tick() {
     }
   }
 
-  // Рендер только вне AR (в AR рендерит renderer.setAnimationLoop)
   if (!arState.active) {
     if (state.view === '2d') {
       render2D();
@@ -1609,11 +1606,10 @@ document.getElementById('btn-export').onclick = () => {
    BOOT
    ============================================================ */
 async function boot() {
-  // --- НАЧАЛО ИСПРАВЛЕНИЯ ДЛЯ ANDROID CHROME ---
+  // ★ ИСПРАВЛЕНИЕ ДЛЯ ANDROID CHROME: применяем обходной путь
+  // ДО инициализации Three.js и любых AR-сессий
   if (navigator.xr) {
     try {
-      // Принудительно заставляем Three.js использовать XRWebGLLayer
-      // вместо XRProjectionLayer, который ломается на Android
       delete XRWebGLBinding.prototype.createProjectionLayer;
       delete XRRenderState.prototype.layers;
       console.log('WebXR: Применён обходной путь для Android (XRWebGLLayer)');
@@ -1621,7 +1617,6 @@ async function boot() {
       console.warn('WebXR workaround failed:', e);
     }
   }
-  // --- КОНЕЦ ИСПРАВЛЕНИЯ ---
 
   // 1. Датчики
   try {
@@ -1656,7 +1651,7 @@ async function boot() {
   requestAnimationFrame(tick);
 
   showHint(
-    'v15.1 · AR режим:\n' +
+    'v15.2 · AR режим:\n' +
     '1) Отсканируйте цель\n' +
     '2) Нажмите AR\n' +
     '3) Наведите на пол и коснитесь\n' +
