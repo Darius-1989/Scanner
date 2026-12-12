@@ -3,10 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
-<title>Томограф · v15.4 (AR definitive fix)</title>
+<title>Томограф · v15.5 (AR background fix)</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
-  html,body{height:100%;overflow:hidden;background:#05050a;color:#ddd;font:13px/1.2 sans-serif;user-select:none}
+  html,body{height:100%;overflow:hidden;background:#05050a;color:#ddd;font:13px/1.2 sans-serif;user-select:none;transition:background 0.1s}
+  
+  /* Специальный класс для AR-режима — делает весь фон прозрачным */
+  body.ar-active,
+  body.ar-active #app,
+  body.ar-active #content,
+  body.ar-active #view3d,
+  body.ar-active #view2d {
+    background: transparent !important;
+  }
+  
   #app{display:flex;flex-direction:column;height:100dvh;position:fixed;top:0;left:0;right:0;bottom:0;overflow:hidden}
   
   #topbar{background:#0d0d14;flex:0 0 auto;display:flex;align-items:center;padding:6px;gap:4px;
@@ -61,7 +71,7 @@
 
   /* AR HUD */
   #ar-hud{display:none;position:fixed;inset:0;z-index:150;pointer-events:none;color:#fff;
-    font-family:sans-serif}
+    font-family:sans-serif;background:transparent !important}
   #ar-hud.active{display:block}
   #ar-hud .hint{position:absolute;top:15%;left:50%;transform:translateX(-50%);
     background:rgba(0,0,0,.75);padding:10px 18px;border-radius:20px;font-size:14px;text-align:center;
@@ -676,13 +686,15 @@ function initThreeJS() {
   const h = canvas3d.clientHeight || 600;
 
   scene = new THREE.Scene();
+  // ★ КРИТИЧНО: scene.background = null, иначе Three.js зальёт холст
+  // и перекроет видеопоток камеры в AR-режиме
   scene.background = null;
 
   camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 5000);
   camState.apply();
 
-  // ★ ИСПРАВЛЕНО: добавляем xrCompatible: true
   renderer = new THREE.WebGLRenderer({ canvas: canvas3d, antialias: true, alpha: true, xrCompatible: true });
+  // ★ КРИТИЧНО: clearColor с alpha=0 для прозрачности
   renderer.setClearColor(0x000000, 0);
   renderer.setSize(w, h, false);
   renderer.setPixelRatio(Math.min(dpr, 2));
@@ -996,16 +1008,12 @@ async function enterAR() {
   if (!threeJSAvailable || !renderer.xr) { toast('3D не готов', 4000); return; }
   if (arState.active) return;
 
-  // ★ КЛЮЧЕВОЕ ИСПРАВЛЕНИЕ: обходной путь для Android Chrome
-  // Принудительно заставляем Three.js использовать XRWebGLLayer
-  // вместо XRProjectionLayer, который ломается на Android
+  // ★ Обходной путь для Android Chrome (XRProjectionLayer)
   try {
     delete XRWebGLBinding.prototype.createProjectionLayer;
     delete XRRenderState.prototype.layers;
-    console.log('WebXR: Применён обходной путь для Android (XRWebGLLayer)');
-  } catch (e) {
-    console.warn('WebXR workaround failed:', e);
-  }
+    console.log('WebXR: Обход XRProjectionLayer применён');
+  } catch (e) {}
 
   let supported = false;
   try { supported = await navigator.xr.isSessionSupported('immersive-ar'); } catch(e){}
@@ -1025,6 +1033,9 @@ async function enterAR() {
     arState.session = session;
     arState.active = true;
     arState.isPlaced = false;
+
+    // ★ КРИТИЧНО: делаем фон прозрачным, чтобы камера была видна
+    document.body.classList.add('ar-active');
 
     arState.refSpace = await session.requestReferenceSpace('local');
     arState.viewerSpace = await session.requestReferenceSpace('viewer');
@@ -1059,6 +1070,7 @@ async function enterAR() {
     console.error('AR error:', e);
     toast('AR недоступен: ' + (e.message || e.name), 5000);
     arState.active = false;
+    document.body.classList.remove('ar-active');
   }
 }
 
@@ -1080,6 +1092,9 @@ function onAREnd() {
     scene.remove(arState.modelGroup);
     arState.modelGroup = null;
   }
+
+  // ★ Возвращаем непрозрачный фон
+  document.body.classList.remove('ar-active');
 
   arHUD.classList.remove('active');
   document.getElementById('topbar').style.display = '';
@@ -1606,17 +1621,13 @@ document.getElementById('btn-export').onclick = () => {
    BOOT
    ============================================================ */
 async function boot() {
-  // ★★★ ИСПРАВЛЕНИЕ ДЛЯ ANDROID CHROME 147+ (включая 159) ★★★
-  // Принудительно заставляем Three.js использовать XRWebGLLayer
-  // вместо XRProjectionLayer, который не работает на Android
+  // Обход XRProjectionLayer для Android
   if (navigator.xr) {
     try {
       delete XRWebGLBinding.prototype.createProjectionLayer;
       delete XRRenderState.prototype.layers;
-      console.log('WebXR: Применён обходной путь для Android (XRWebGLLayer)');
-    } catch (e) {
-      console.warn('WebXR workaround failed:', e);
-    }
+      console.log('WebXR: Обход XRProjectionLayer применён');
+    } catch (e) {}
   }
 
   // 1. Датчики
@@ -1652,7 +1663,7 @@ async function boot() {
   requestAnimationFrame(tick);
 
   showHint(
-    'v15.4 · AR режим:\n' +
+    'v15.5 · AR режим:\n' +
     '1) Отсканируйте цель\n' +
     '2) Нажмите AR\n' +
     '3) Наведите на пол и коснитесь\n' +
