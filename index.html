@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
-<title>Томограф · v12</title>
+<title>Томограф · v13</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
   html,body{height:100%;overflow:hidden;background:#05050a;color:#ddd;font:13px/1.2 sans-serif;user-select:none}
@@ -40,7 +40,6 @@
     border:1px solid #333;border-radius:6px;font-size:12px;cursor:pointer}
   #modal .full{width:100%;margin:6px 0}
   #modal .full.red{background:#5a2020;border-color:#833}
-  #modal .ranges{font-family:monospace;font-size:11px;color:#999;white-space:pre-line;margin:10px 0}
   #toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:rgba(30,30,40,.95);
     color:#fff;padding:12px 18px;border-radius:8px;font-size:13px;max-width:90vw;text-align:center;z-index:200;
     box-shadow:0 4px 20px rgba(0,0,0,.5);display:none;pointer-events:none}
@@ -78,12 +77,6 @@
   <div class="row"><label>MOUNT_DIR</label>
     <select id="mount-sel" style="flex:1;padding:6px;background:#1f1f2d;color:#ddd;border:1px solid #333;border-radius:4px"></select>
   </div>
-  <div class="ranges" id="ranges-lbl"></div>
-  <div class="btn-grid">
-    <button data-calib="ferrous">ЧЕРМЕТ</button>
-    <button data-calib="color">ЦВЕТМЕТ</button>
-    <button data-calib="foil">ФОЛЬГА</button>
-  </div>
   <button class="full" id="btn-profile" style="background:#1f4a2d; border-color:#2a6a3d;">🎤 Калибровка звука (5 сек)</button>
   <button class="full red" id="btn-def">СБРОС НА ДЕФОЛТ</button>
   <button class="full" id="btn-export">💾 Экспорт .json</button>
@@ -101,17 +94,24 @@
    CONFIG
    ============================================================ */
 const DEFAULT_CFG = {
-  N: 120, SCAN_SIZE: 60.0, SHAFT_CM: 40.0,
-  BODY_HZ: 0.35, PITCH_GAIN: 2.0, PITCH_INV: false, YAW_SIGN: 1,
-  NOISE_GATE: 0.02, GAIN: 1.0,
-  GAMMA: 1.8, SHARPEN: 1.5, BLUR: 0.3,
+  N: 150,
+  SCAN_SIZE_MIN: 40.0,   // минимальный размер поля (см)
+  SCAN_SIZE_AUTO: true,  // автоподстройка
+  SHAFT_CM: 40.0,
+  BODY_HZ: 0.35,
+  PITCH_GAIN: 2.0,
+  PITCH_INV: false,
+  YAW_SIGN: 1,
+  NOISE_GATE: 0.02,
+  GAIN: 1.0,
+  GAMMA: 1.8,
+  SHARPEN: 1.5,
+  BLUR: 0.3,
   INV_X: false, INV_Y: false,
-  F_FERROUS: [200, 500], F_COLOR: [500, 900], F_FOIL: [900, 2000],
   MOUNT_DIR: 'up',
   COIL_RATIO_X: 1.0,
   DELAY_MS: 40,
   P_MIN_RMS: 0.0, P_MAX_RMS: 1.0,
-  P_MIN_FREQ: 0.0, P_MAX_FREQ: 1.0,
   VIEW_ROT_Z: 30,
   WIENER_REG: 0.01,
   WIENER_PSF_SIGMA: 1.5,
@@ -122,7 +122,12 @@ const DEFAULT_CFG = {
 const Cfg = JSON.parse(JSON.stringify(DEFAULT_CFG));
 try {
   const s = JSON.parse(localStorage.getItem('tomograf.cfg') || 'null');
-  if (s) Object.assign(Cfg, s);
+  if (s) {
+    // Совместимость: удаляем старые ключи, если они есть
+    delete s.F_FERROUS; delete s.F_COLOR; delete s.F_FOIL;
+    delete s.SCAN_SIZE; // теперь SCAN_SIZE_MIN
+    Object.assign(Cfg, s);
+  }
 } catch(e){}
 function saveCfg() { try { localStorage.setItem('tomograf.cfg', JSON.stringify(Cfg)); } catch(e){} }
 
@@ -205,7 +210,7 @@ function getCoilVec(){
 }
 
 /* ============================================================
-   ENGINE
+   ENGINE — с динамическим размером поля и сэмплами
    ============================================================ */
 class Engine {
   constructor() { this.reset(); }
@@ -213,26 +218,38 @@ class Engine {
     const N = Cfg.N;
     this.N = N;
     this.gridSig  = new Float32Array(N*N);
-    this.gridFreq = new Float32Array(N*N);
     this.trail    = new Float32Array(N*N);
     this.curGx = this.curGy = N >> 1;
     this.coordHistory = [];
     this._cachedNorm = null;
     this._normDirty = true;
+
+    // Динамический размер поля
+    this.scanSize = Cfg.SCAN_SIZE_MIN;
+    this.samples = [];        // {x, y, val}
+    this.maxAbsCoord = 0;
+    this._lastRebuildScanSize = this.scanSize;
   }
+
+  getHalfSize() { return this.scanSize / 2; }
+
   getGridCoords(cx, cy) {
-    const half = Cfg.SCAN_SIZE/2;
-    const nx = (cx + half)/Cfg.SCAN_SIZE, ny = (cy + half)/Cfg.SCAN_SIZE;
+    const half = this.scanSize / 2;
+    const nx = (cx + half) / this.scanSize;
+    const ny = (cy + half) / this.scanSize;
     return [
-      Math.max(0, Math.min(this.N-1, Math.floor(nx*this.N))),
-      Math.max(0, Math.min(this.N-1, Math.floor(ny*this.N))),
+      Math.max(0, Math.min(this.N-1, Math.floor(nx * this.N))),
+      Math.max(0, Math.min(this.N-1, Math.floor(ny * this.N))),
     ];
   }
+
   _trailDecay() { const t = this.trail; for (let i = 0; i < t.length; i++) t[i] *= 0.97; }
+
   addSample(sig, freq, cx, cy) {
     const now = performance.now();
     this.coordHistory.push({ t: now, x: cx, y: cy });
     if (this.coordHistory.length > 100) this.coordHistory.shift();
+
     let useX = cx, useY = cy;
     if (Cfg.DELAY_MS > 0) {
       const targetT = now - Cfg.DELAY_MS;
@@ -242,18 +259,43 @@ class Engine {
         }
       }
     }
+
     if (sig < Cfg.NOISE_GATE) { this._trailDecay(); return; }
+
     let val = sig;
     if (Cfg.P_MAX_RMS > Cfg.P_MIN_RMS) {
       val = (sig - Cfg.P_MIN_RMS) / (Cfg.P_MAX_RMS - Cfg.P_MIN_RMS);
       val = Math.max(0, Math.min(1, val));
     }
+
     const fx = useX * Cfg.COIL_RATIO_X;
-    const [gx, gy] = this.getGridCoords(Cfg.INV_X ? -fx : fx, Cfg.INV_Y ? -useY : useY);
+    const rx = Cfg.INV_X ? -fx : fx;
+    const ry = Cfg.INV_Y ? -useY : useY;
+
+    // АВТО-ПОДСТРОЙКА: если точка выходит за границы — расширяем поле
+    if (Cfg.SCAN_SIZE_AUTO) {
+      const absR = Math.max(Math.abs(rx), Math.abs(ry));
+      if (absR > this.scanSize / 2 * 0.92) {
+        const newSize = Math.ceil((absR * 2.3) / 10) * 10;
+        if (newSize > this.scanSize) {
+          this.scanSize = newSize;
+          this._rebuildGridFromSamples();
+        }
+      }
+    }
+
+    // Сохраняем сэмпл
+    this.samples.push({ x: rx, y: ry, val: val });
+    if (this.samples.length > 20000) this.samples.shift();
+
+    // Проекция в сетку
+    const [gx, gy] = this.getGridCoords(rx, ry);
     this.curGx = gx; this.curGy = gy;
     const N = this.N;
+
     this._trailDecay();
     this.trail[gy*N+gx] = Math.max(this.trail[gy*N+gx], Math.min(1, val));
+
     const r = 1;
     for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
       const nx = gx+dx, ny = gy+dy;
@@ -263,23 +305,30 @@ class Engine {
       const splat = val * w;
       const idx = ny*N+nx;
       this.gridSig[idx] = Math.max(splat, this.gridSig[idx] * 0.998);
-      if (freq > 20 && splat > this.gridSig[idx]*0.5)
-        this.gridFreq[idx] = this.gridFreq[idx]*0.85 + freq*0.15;
     }
     this._normDirty = true;
   }
-  computeBBox() {
+
+  // Пересчёт сетки после изменения scanSize
+  _rebuildGridFromSamples() {
+    this.gridSig.fill(0);
     const N = this.N;
-    let minX = N, maxX = 0, minY = N, maxY = 0, found = false;
-    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-      if (this.gridSig[y*N+x] > 0.15) {
-        if (x < minX) minX = x; if (x > maxX) maxX = x;
-        if (y < minY) minY = y; if (y > maxY) maxY = y;
-        found = true;
+    for (const s of this.samples) {
+      const [gx, gy] = this.getGridCoords(s.x, s.y);
+      const r = 1;
+      for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+        const nx = gx+dx, ny = gy+dy;
+        if (nx<0||nx>=N||ny<0||ny>=N) continue;
+        const w = Math.exp(-(dx*dx+dy*dy)/0.6);
+        if (w < 0.2) continue;
+        const idx = ny*N+nx;
+        const splat = s.val * w;
+        if (splat > this.gridSig[idx]) this.gridSig[idx] = splat;
       }
     }
-    return found ? { minX, maxX, minY, maxY } : null;
+    this._normDirty = true;
   }
+
   process2D() {
     if (!this._normDirty && this._cachedNorm) return this._cachedNorm;
     const N = this.N, total = N*N, g = this.gridSig;
@@ -289,6 +338,7 @@ class Engine {
     if (mx <= 0) { this._cachedNorm = norm; this._normDirty = false; return norm; }
     const rng = mx-mn;
     for (let i = 0; i < total; i++) norm[i] = rng > 1e-6 ? (g[i]-mn)/rng : 0;
+
     if (Cfg.WIENER_REG > 0 && mx > 0.05) {
       try {
         const deconv = wienerDeconvolution(norm, N, N, Cfg.WIENER_PSF_SIGMA, Cfg.WIENER_REG);
@@ -311,9 +361,25 @@ class Engine {
     this._cachedNorm = norm; this._normDirty = false;
     return norm;
   }
+
+  // Реальный bbox в сантиметрах
+  computeBBoxCm() {
+    if (this.samples.length === 0) return null;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const s of this.samples) {
+      if (s.val < 0.12) continue;
+      if (s.x < minX) minX = s.x;
+      if (s.x > maxX) maxX = s.x;
+      if (s.y < minY) minY = s.y;
+      if (s.y > maxY) maxY = s.y;
+    }
+    if (minX === Infinity) return null;
+    return { minX, maxX, minY, maxY };
+  }
+
   exportJSON() {
-    return { ts: Date.now(), cfg: Cfg, N: this.N,
-      signal: Array.from(this.gridSig), freq: Array.from(this.gridFreq) };
+    return { ts: Date.now(), cfg: Cfg, N: this.N, scanSize: this.scanSize,
+      samples: this.samples.map(s => ({ x: s.x, y: s.y, v: s.val })) };
   }
 }
 
@@ -504,20 +570,16 @@ function render2D() {
   off2d.width = N; off2d.height = N;
   const img = off2dCtx.createImageData(N, N);
   const d = img.data;
-  const tArr = engine.trail, fArr = engine.gridFreq;
+  const tArr = engine.trail;
   for (let idx = 0; idx < N*N; idx++) {
     const gx = idx % N, gy = (idx/N)|0;
     const di = ((N-1-gy)*N + gx)*4;
     const t = tArr[idx];
     const pi = Math.min(255, Math.max(0, Math.round(t*255)));
-    let r = THERMAL_PALETTE[pi*3], g = THERMAL_PALETTE[pi*3+1], b = THERMAL_PALETTE[pi*3+2];
-    const f = fArr[idx];
-    if (t > 0.1) {
-      if (f >= Cfg.F_FERROUS[0] && f <= Cfg.F_FERROUS[1]) { r=r*0.4+60*0.6; g=g*0.4+100*0.6; b=b*0.4+255*0.6; }
-      else if (f >= Cfg.F_COLOR[0] && f <= Cfg.F_COLOR[1]) { r=r*0.4+60*0.6; g=g*0.4+255*0.6; b=b*0.4+80*0.6; }
-      else if (f >= Cfg.F_FOIL[0] && f <= Cfg.F_FOIL[1]) { r=r*0.4+255*0.6; g=g*0.4+90*0.6; b=b*0.4+60*0.6; }
-    }
-    d[di]=r; d[di+1]=g; d[di+2]=b; d[di+3]=Math.min(255, Math.round(t*255));
+    d[di]   = THERMAL_PALETTE[pi*3];
+    d[di+1] = THERMAL_PALETTE[pi*3+1];
+    d[di+2] = THERMAL_PALETTE[pi*3+2];
+    d[di+3] = Math.min(255, Math.round(t*255));
   }
   if (engine.curGx >= 0 && engine.curGx < N && engine.curGy >= 0 && engine.curGy < N) {
     const di = ((N-1-engine.curGy)*N + engine.curGx)*4;
@@ -533,15 +595,15 @@ function render2D() {
 }
 
 /* ============================================================
-   3D VIEW (Three.js) — Heightmap + Voxel
+   3D VIEW (Three.js)
    ============================================================ */
 const canvas3d = document.getElementById('view3d');
 let scene = null, camera = null, renderer = null;
-let renderMode = 'heightmap';  // 'heightmap' | 'voxel'
+let renderMode = 'heightmap';
 let threeJSAvailable = false;
 let lastRebuildTime = 0;
 let needsRebuild = true;
-let heightmapMesh = null, voxelMesh = null;
+let heightmapMesh = null, voxelMesh = null, gridMesh = null;
 
 const camState = {
   theta: 30 * Math.PI / 180,
@@ -560,29 +622,18 @@ const camState = {
 
 function initThreeJS() {
   if (typeof THREE === 'undefined') throw new Error('Three.js не загружен');
-
   const w = canvas3d.clientWidth || 800;
   const h = canvas3d.clientHeight || 600;
-
   scene = new THREE.Scene();
   scene.background = new THREE.Color(0x05050a);
-
   camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 5000);
   camState.apply();
-
   renderer = new THREE.WebGLRenderer({ canvas: canvas3d, antialias: true });
   renderer.setSize(w, h, false);
   renderer.setPixelRatio(Math.min(dpr, 2));
-
-  // Освещение
   scene.add(new THREE.AmbientLight(0xffffff, 0.6));
-  const d1 = new THREE.DirectionalLight(0xffffff, 0.85);
-  d1.position.set(1, 2, 1);
-  scene.add(d1);
-  const d2 = new THREE.DirectionalLight(0xaaccff, 0.35);
-  d2.position.set(-1, 0.5, -1);
-  scene.add(d2);
-
+  const d1 = new THREE.DirectionalLight(0xffffff, 0.85); d1.position.set(1, 2, 1); scene.add(d1);
+  const d2 = new THREE.DirectionalLight(0xaaccff, 0.35); d2.position.set(-1, 0.5, -1); scene.add(d2);
   threeJSAvailable = true;
   bindCameraControls();
   animateThreeJS();
@@ -597,7 +648,6 @@ function animateThreeJS() {
 function bindCameraControls() {
   const dom = canvas3d;
   let dragging = false, lastX = 0, lastY = 0, lastDist = 0;
-
   dom.addEventListener('pointerdown', (e) => {
     if (e.isPrimary) { dragging = true; lastX = e.clientX; lastY = e.clientY; }
   });
@@ -627,7 +677,7 @@ function bindCameraControls() {
         e.touches[0].clientX - e.touches[1].clientX,
         e.touches[0].clientY - e.touches[1].clientY);
       if (lastDist > 0) camState.radius *= (lastDist / d);
-      camState.radius = Math.max(30, Math.min(2000, camState.radius));
+      camState.radius = Math.max(20, Math.min(5000, camState.radius));
       lastDist = d;
       camState.apply();
       e.preventDefault();
@@ -637,7 +687,7 @@ function bindCameraControls() {
     if (!threeJSAvailable) return;
     e.preventDefault();
     camState.radius *= (e.deltaY < 0 ? 0.9 : 1.1);
-    camState.radius = Math.max(30, Math.min(2000, camState.radius));
+    camState.radius = Math.max(20, Math.min(5000, camState.radius));
     camState.apply();
   }, { passive: false });
 }
@@ -657,26 +707,68 @@ function clearDataMeshes() {
   });
   heightmapMesh = null;
   voxelMesh = null;
+  gridMesh = null;
 }
 
-/* --- HEIGHTMAP (базовая модель, плавные пики) --- */
+/* --- Сетка для heightmap (серые линии поверх) --- */
+function buildGridOverlay(N, scanSize, heights, zscale, step) {
+  const positions = [];
+  const half = scanSize / 2;
+  const cellSize = scanSize / (N - 1);
+
+  // Линии вдоль X (для каждой step-й строки)
+  for (let row = 0; row < N; row += step) {
+    for (let col = 0; col < N - 1; col++) {
+      const i0 = row * N + col;
+      const i1 = row * N + (col + 1);
+      const x0 = -half + col * cellSize;
+      const x1 = -half + (col + 1) * cellSize;
+      const y0 = -half + row * cellSize;
+      const y1 = y0;
+      const z0 = heights[i0] * zscale + 0.05;
+      const z1 = heights[i1] * zscale + 0.05;
+      positions.push(x0, y0, z0, x1, y1, z1);
+    }
+  }
+  // Линии вдоль Y (для каждого step-го столбца)
+  for (let col = 0; col < N; col += step) {
+    for (let row = 0; row < N - 1; row++) {
+      const i0 = row * N + col;
+      const i1 = (row + 1) * N + col;
+      const x0 = -half + col * cellSize;
+      const x1 = x0;
+      const y0 = -half + row * cellSize;
+      const y1 = -half + (row + 1) * cellSize;
+      const z0 = heights[i0] * zscale + 0.05;
+      const z1 = heights[i1] * zscale + 0.05;
+      positions.push(x0, y0, z0, x1, y1, z1);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  const mat = new THREE.LineBasicMaterial({ color: 0x888888, transparent: true, opacity: 0.45 });
+  return new THREE.LineSegments(geo, mat);
+}
+
+/* --- HEIGHTMAP --- */
 function rebuildHeightmap3D() {
   clearDataMeshes();
   const N = engine.N;
   const norm = engine.process2D();
-  const SCAN = Cfg.SCAN_SIZE;
+  const SCAN = engine.scanSize;
   const zscale = SCAN * 0.35;
 
-  // PlaneGeometry с сеткой N×N
   const geo = new THREE.PlaneGeometry(SCAN, SCAN, N-1, N-1);
   const pos = geo.attributes.position;
   const colors = new Float32Array(N * N * 3);
+  const heights = new Float32Array(N * N);
 
   for (let row = 0; row < N; row++) {
     for (let col = 0; col < N; col++) {
       const i = row * N + col;
-      const srcRow = N - 1 - row;  // flip Y
+      const srcRow = N - 1 - row;
       const v = norm[srcRow * N + col];
+      heights[i] = v;
       pos.setZ(i, v * zscale);
 
       const pi = Math.min(255, Math.max(0, Math.round(v * 255)));
@@ -689,47 +781,84 @@ function rebuildHeightmap3D() {
   geo.computeVertexNormals();
 
   const mat = new THREE.MeshPhongMaterial({
-    vertexColors: true,   // Здесь color-атрибут ЕСТЬ — vertexColors безопасен
+    vertexColors: true,
     side: THREE.DoubleSide,
     shininess: 20,
-    flatShading: false,
   });
-
   const mesh = new THREE.Mesh(geo, mat);
   mesh.rotation.x = -Math.PI / 2;
   scene.add(mesh);
   heightmapMesh = mesh;
 
-  autoCenterCamera();
+  // Сетка поверх
+  if (N > 30) {
+    const step = Math.max(2, Math.floor(N / 15));
+    const gridHeights = new Float32Array(N * N);
+    // heights по оригинальной ориентации — нужно пересчитать без flip для сетки
+    for (let row = 0; row < N; row++) {
+      for (let col = 0; col < N; col++) {
+        gridHeights[row * N + col] = norm[row * N + col];
+      }
+    }
+    // Пересоздаём сетку в мировых координатах (без flip)
+    const SCAN_HALF = SCAN / 2;
+    const cellSize = SCAN / (N - 1);
+    const gridPositions = [];
+    for (let row = 0; row < N; row += step) {
+      for (let col = 0; col < N - 1; col++) {
+        const i0 = row * N + col;
+        const i1 = row * N + (col + 1);
+        const x0 = -SCAN_HALF + col * cellSize;
+        const x1 = -SCAN_HALF + (col + 1) * cellSize;
+        const z0 = -SCAN_HALF + row * cellSize;
+        const z1 = z0;
+        const y0 = gridHeights[i0] * zscale + 0.03;
+        const y1 = gridHeights[i1] * zscale + 0.03;
+        gridPositions.push(x0, y0, z0, x1, y1, z1);
+      }
+    }
+    for (let col = 0; col < N; col += step) {
+      for (let row = 0; row < N - 1; row++) {
+        const i0 = row * N + col;
+        const i1 = (row + 1) * N + col;
+        const x0 = -SCAN_HALF + col * cellSize;
+        const x1 = x0;
+        const z0 = -SCAN_HALF + row * cellSize;
+        const z1 = -SCAN_HALF + (row + 1) * cellSize;
+        const y0 = gridHeights[i0] * zscale + 0.03;
+        const y1 = gridHeights[i1] * zscale + 0.03;
+        gridPositions.push(x0, y0, z0, x1, y1, z1);
+      }
+    }
+    const gGeo = new THREE.BufferGeometry();
+    gGeo.setAttribute('position', new THREE.Float32BufferAttribute(gridPositions, 3));
+    const gMat = new THREE.LineBasicMaterial({ color: 0x909090, transparent: true, opacity: 0.4 });
+    const gMesh = new THREE.LineSegments(gGeo, gMat);
+    scene.add(gMesh);
+    gridMesh = gMesh;
+  }
 }
 
-/* --- VOXEL (3D-столбики) --- */
+/* --- VOXEL --- */
 function rebuildVoxel3D() {
   clearDataMeshes();
   const N = engine.N;
   const norm = engine.process2D();
-  const SCAN = Cfg.SCAN_SIZE;
-
-  const bbox = engine.computeBBox();
-  let centerX = N / 2, centerY = N / 2;
-  if (bbox) {
-    centerX = (bbox.minX + bbox.maxX) / 2;
-    centerY = (bbox.minY + bbox.maxY) / 2;
-  }
-
+  const SCAN = engine.scanSize;
   const cellSize = SCAN / N;
   const step = Math.max(1, Math.floor(N / 100));
   const maxHeight = SCAN * 0.22;
   const voxelSize = cellSize * step * 0.85;
 
+  const half = SCAN / 2;
   const instances = [];
   for (let y = 0; y < N; y += step) {
     for (let x = 0; x < N; x += step) {
       const val = norm[y * N + x];
       if (val < 0.12) continue;
       const h = Math.max(0.2, val * maxHeight);
-      const px = (x - centerX) * cellSize;
-      const pz = (y - centerY) * cellSize;
+      const px = -half + (x + 0.5) * cellSize;
+      const pz = -half + (y + 0.5) * cellSize;
       const py = h / 2;
       const pi = Math.min(255, Math.max(0, Math.round(val * 255)));
       instances.push({
@@ -740,20 +869,14 @@ function rebuildVoxel3D() {
       });
     }
   }
-
-  if (instances.length === 0) { toast('Нет данных для вокселей'); return; }
-  if (instances.length > 25000) {
-    toast('Слишком много вокселей: ' + instances.length);
-    return;
-  }
+  if (instances.length === 0) return;
+  if (instances.length > 25000) { toast('Слишком много вокселей: ' + instances.length); return; }
 
   const geo = new THREE.BoxGeometry(voxelSize, 1, voxelSize);
-  // ВАЖНО: без vertexColors — иначе без color-атрибута будет ЧЁРНЫЙ
   const mat = new THREE.MeshLambertMaterial();
   const mesh = new THREE.InstancedMesh(geo, mat, instances.length);
   const dummy = new THREE.Object3D();
   const color = new THREE.Color();
-
   for (let i = 0; i < instances.length; i++) {
     const inst = instances[i];
     dummy.position.set(inst.x, inst.y, inst.z);
@@ -763,34 +886,42 @@ function rebuildVoxel3D() {
     color.setRGB(inst.r, inst.g, inst.b);
     mesh.setColorAt(i, color);
   }
-
   mesh.instanceMatrix.needsUpdate = true;
   if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-
   scene.add(mesh);
   voxelMesh = mesh;
-  autoCenterCamera();
 }
 
-function autoCenterCamera() {
-  camState.targetX = 0;
-  camState.targetY = 0;
-  camState.targetZ = 0;
-  camState.radius = Cfg.SCAN_SIZE * 2.2;
-  camState.apply();
-}
-
+// ВАЖНО: rebuild теперь НЕ трогает камеру
 function draw3D() {
   if (!threeJSAvailable) return;
   const now = performance.now();
   if (!needsRebuild && now - lastRebuildTime < 200) return;
-  if (now - lastRebuildTime < 150) return;
+  if (now - lastRebuildTime < 200) return;
 
   if (renderMode === 'heightmap') rebuildHeightmap3D();
   else rebuildVoxel3D();
 
   lastRebuildTime = now;
   needsRebuild = false;
+}
+
+// Ручное центрирование камеры — только по кнопкам СТОП/ОБНУЛ или смене режима
+function autoCenterCamera(force) {
+  const bbox = engine.computeBBoxCm();
+  if (bbox) {
+    camState.targetX = (bbox.minX + bbox.maxX) / 2;
+    camState.targetZ = (bbox.minY + bbox.maxY) / 2;
+    camState.targetY = 0;
+    const rangeX = bbox.maxX - bbox.minX;
+    const rangeZ = bbox.maxY - bbox.minY;
+    const maxRange = Math.max(rangeX, rangeZ, 20);
+    camState.radius = Math.max(40, maxRange * 2.5);
+  } else if (force) {
+    camState.targetX = 0; camState.targetY = 0; camState.targetZ = 0;
+    camState.radius = engine.scanSize * 2.0;
+  }
+  camState.apply();
 }
 
 function resize3d() {
@@ -810,7 +941,7 @@ window.addEventListener('resize', () => { resize2d(); resize3d(); });
    ============================================================ */
 const engine = new Engine();
 const state = {
-  view: '3d', source: 'pinpoint', scanState: 'idle', calib: null,
+  view: '3d', source: 'pinpoint', scanState: 'idle',
   sim: { x:0, y:0, sig:0, freq:0, active:true },
   isAndroid: /Android/i.test(navigator.userAgent),
 };
@@ -864,18 +995,17 @@ UI.isoBtn.onclick = () => {
   }
   renderMode = renderMode === 'voxel' ? 'heightmap' : 'voxel';
   UI.isoBtn.textContent = renderMode === 'voxel' ? 'PEAKS' : 'VOXEL';
-  needsRebuild = true;
-  lastRebuildTime = 0;
-  toast(renderMode === 'voxel' ? 'Воксельная модель' : 'Базовые пики');
-  // Принудительно перерисовать
-  if (renderMode === 'heightmap') rebuildHeightmap3D(); else rebuildVoxel3D();
+  if (renderMode === 'heightmap') rebuildHeightmap3D();
+  else rebuildVoxel3D();
   lastRebuildTime = performance.now();
+  needsRebuild = false;
+  toast(renderMode === 'voxel' ? 'Воксельная модель' : 'Базовые пики + сетка');
 };
 
 UI.stop.onclick = () => {
   if (state.scanState === 'recording') {
     state.scanState = 'frozen'; UI.stop.textContent = 'ПРОДОЛЖ.'; UI.stop.style.background = '#333';
-    autoCenterCamera();
+    autoCenterCamera(true);
     toast('Модель отцентрирована');
   } else if (state.scanState === 'frozen') {
     state.scanState = 'recording'; UI.stop.textContent = 'СТОП'; UI.stop.style.background = '';
@@ -889,7 +1019,7 @@ UI.zero.onclick = () => {
   lastRebuildTime = 0;
   if (threeJSAvailable) {
     clearDataMeshes();
-    autoCenterCamera();
+    autoCenterCamera(true);
   }
   if (!ok) toast('Датчики ещё не получают данные.', 3000);
   else showHint('Обнулено. Взмахи = X, наклоны вверх/вниз = Y.', 4000);
@@ -897,32 +1027,15 @@ UI.zero.onclick = () => {
 window.addEventListener('mousemove', (e) => {
   if (state.source !== 'sim') return;
   const w = window.innerWidth, h = window.innerHeight;
-  state.sim.x = (e.clientX/w - 0.5) * Cfg.SCAN_SIZE;
-  state.sim.y = (0.5 - e.clientY/h) * Cfg.SCAN_SIZE;
+  state.sim.x = (e.clientX/w - 0.5) * 80;
+  state.sim.y = (0.5 - e.clientY/h) * 80;
   const d = Math.hypot(state.sim.x, state.sim.y);
   state.sim.sig = Math.max(0, Math.exp(-(d*d)/(2*10*10))*8 + 0.1*randn());
   state.sim.freq = Math.max(50, 400 + 600*Math.exp(-(d*d)/(2*15*15)) + 2*randn());
 });
 function randn() { return Math.sqrt(-2*Math.log(Math.random()))*Math.cos(2*Math.PI*Math.random()); }
 
-function startCalib(kind) { state.calib = { kind, tEnd: performance.now()+2500, freqs: [] }; }
-function finishCalibIfNeeded(now, freq) {
-  if (!state.calib) return;
-  if (freq > 20) state.calib.freqs.push(freq);
-  if (now < state.calib.tEnd) return;
-  const arr = state.calib.freqs.slice().sort((a, b) => a-b);
-  if (arr.length >= 5) {
-    const lo = arr[Math.floor(arr.length*0.1)], hi = arr[Math.floor(arr.length*0.9)];
-    const [l, h] = [lo, hi > lo ? hi : lo+30];
-    if (state.calib.kind === 'ferrous') Cfg.F_FERROUS = [l, h];
-    else if (state.calib.kind === 'color') Cfg.F_COLOR = [l, h];
-    else Cfg.F_FOIL = [l, h];
-    toast(`Калибр ${state.calib.kind}: ${l.toFixed(0)}–${h.toFixed(0)} Hz`);
-    saveCfg(); refreshRanges();
-  } else toast('Мало сигнала');
-  state.calib = null;
-}
-
+// Профиль звука — упрощённая калибровка RMS
 let profileState = null;
 function startProfile() {
   profileState = { samples: [], tEnd: performance.now() + 5000 };
@@ -931,11 +1044,11 @@ function startProfile() {
 function finishProfile(now) {
   if (!profileState) return;
   if (audio.smoothedRms > Cfg.NOISE_GATE) {
-    profileState.samples.push({ freq: audio.smoothedFreq, rms: audio.smoothedRms });
+    profileState.samples.push(audio.smoothedRms);
   }
   if (now < profileState.tEnd) return;
   if (profileState.samples.length > 20) {
-    const rmss = profileState.samples.map(s => s.rms).sort((a,b) => a-b);
+    const rmss = profileState.samples.slice().sort((a,b) => a-b);
     const minRms = rmss[Math.floor(rmss.length * 0.05)];
     const maxRms = rmss[Math.floor(rmss.length * 0.95)];
     Cfg.P_MIN_RMS = minRms; Cfg.P_MAX_RMS = maxRms;
@@ -960,7 +1073,6 @@ function tick() {
     coilX = state.sim.x; coilY = state.sim.y;
   }
 
-  finishCalibIfNeeded(now, freq);
   finishProfile(now);
 
   if (state.scanState === 'idle' && sig >= Cfg.NOISE_GATE) {
@@ -983,9 +1095,9 @@ function tick() {
     if (state.source === 'pinpoint') {
       if (!imu.hasData) UI.debug.textContent = `НЕТ ДАТЧИКОВ · e:${imu.eventCount}`;
       else if (!imu.q_ref) UI.debug.textContent = `Датчики OK (${imu.eventCount}) · ОБНУЛИТЬ`;
-      else UI.debug.textContent = `${imu.magValid?'MAG':'GYR'} e:${imu.eventCount} X=${coilX.toFixed(1)} Y=${coilY.toFixed(1)} | ${renderMode}`;
+      else UI.debug.textContent = `${imu.magValid?'MAG':'GYR'} X=${coilX.toFixed(1)} Y=${coilY.toFixed(1)} · поле:${engine.scanSize}см | ${renderMode}`;
     } else {
-      UI.debug.textContent = `SIM X=${coilX.toFixed(1)} Y=${coilY.toFixed(1)} | ${renderMode}`;
+      UI.debug.textContent = `SIM X=${coilX.toFixed(1)} Y=${coilY.toFixed(1)} · поле:${engine.scanSize}см | ${renderMode}`;
     }
   }
 
@@ -1000,7 +1112,7 @@ function tick() {
    ============================================================ */
 const SETTINGS_SPEC = [
   { key:'SHAFT_CM',      label:'Длина штанги (см)',    min:20, max:100, step:1,    fmt:v=>v.toFixed(0) },
-  { key:'SCAN_SIZE',     label:'Размер сетки (см)',    min:40, max:150, step:5,    fmt:v=>v.toFixed(0) },
+  { key:'SCAN_SIZE_MIN', label:'Мин. размер поля (см)',min:20, max:80,  step:5,    fmt:v=>v.toFixed(0) },
   { key:'PITCH_GAIN',    label:'Pitch → Y усилитель',  min:0.5,max:5,   step:0.1,  fmt:v=>v.toFixed(1) },
   { key:'COIL_RATIO_X',  label:'Катушка X:Y',          min:0.5,max:2,   step:0.05, fmt:v=>v.toFixed(2) },
   { key:'VIEW_ROT_Z',    label:'Поворот Z° (0-360)',   min:0,  max:360, step:5,    fmt:v=>v.toFixed(0) },
@@ -1015,9 +1127,10 @@ const SETTINGS_SPEC = [
   { key:'BLUR',          label:'Smooth (Gauss)',       min:0,  max:3,   step:0.05, fmt:v=>v.toFixed(2) },
 ];
 const CHECKBOX_SPEC = [
-  { key:'INV_X',     label:'Инверсия X' },
-  { key:'INV_Y',     label:'Инверсия Y' },
-  { key:'PITCH_INV', label:'Pitch вверх = Y−' },
+  { key:'INV_X',         label:'Инверсия X' },
+  { key:'INV_Y',         label:'Инверсия Y' },
+  { key:'PITCH_INV',     label:'Pitch вверх = Y−' },
+  { key:'SCAN_SIZE_AUTO',label:'Авто-размер поля' },
 ];
 const MOUNT_SPEC = [
   { key:'up',label:'Верх' },{ key:'down',label:'Низ' },
@@ -1042,7 +1155,7 @@ function buildSettingsUI() {
         camState.theta = Cfg.VIEW_ROT_Z * Math.PI / 180;
         camState.apply();
       }
-      if (spec.key === 'SCAN_SIZE') needsRebuild = true;
+      if (spec.key === 'SCAN_SIZE_MIN') needsRebuild = true;
     };
     row.append(lab, inp, val); root.appendChild(row);
   });
@@ -1050,7 +1163,7 @@ function buildSettingsUI() {
     const row = document.createElement('div'); row.className = 'row';
     const lab = document.createElement('label'); lab.textContent = spec.label;
     const inp = document.createElement('input'); inp.type = 'checkbox'; inp.checked = !!Cfg[spec.key];
-    inp.onchange = () => { Cfg[spec.key] = inp.checked; needsRebuild = true; };
+    inp.onchange = () => { Cfg[spec.key] = inp.checked; };
     row.append(lab, inp); root.appendChild(row);
   });
   const sel = document.getElementById('mount-sel');
@@ -1062,17 +1175,9 @@ function buildSettingsUI() {
     sel.appendChild(o);
   });
   sel.onchange = () => { Cfg.MOUNT_DIR = sel.value; imu.reset(); };
-  refreshRanges();
-}
-function refreshRanges() {
-  document.getElementById('ranges-lbl').textContent =
-    `Чермет: ${Cfg.F_FERROUS[0].toFixed(0)}-${Cfg.F_FERROUS[1].toFixed(0)} Hz\n` +
-    `Цветмет: ${Cfg.F_COLOR[0].toFixed(0)}-${Cfg.F_COLOR[1].toFixed(0)} Hz\n` +
-    `Фольга: ${Cfg.F_FOIL[0].toFixed(0)}-${Cfg.F_FOIL[1].toFixed(0)} Hz`;
 }
 UI.settings.onclick = () => { buildSettingsUI(); UI.modal.classList.add('open'); };
 document.getElementById('btn-close-modal').onclick = () => { saveCfg(); UI.modal.classList.remove('open'); };
-UI.modal.querySelectorAll('[data-calib]').forEach(b => { b.onclick = () => startCalib(b.dataset.calib); });
 document.getElementById('btn-profile').onclick = () => { startProfile(); };
 document.getElementById('btn-def').onclick = () => {
   Object.assign(Cfg, JSON.parse(JSON.stringify(DEFAULT_CFG)));
@@ -1092,20 +1197,16 @@ document.getElementById('btn-export').onclick = () => {
    BOOT
    ============================================================ */
 async function boot() {
-  // 1. Датчики — первыми
   try {
     const ok = await imu.requestPermission();
     if (ok) { imu.start(); toast('Датчики активны. ОБНУЛИТЬ над целью.', 4000); }
     else { toast('Нет разрешения — SIM.', 4000); state.source = 'sim'; UI.srcBtn.textContent = 'SIM'; }
   } catch (e) {
-    console.error('IMU error:', e);
     state.source = 'sim'; UI.srcBtn.textContent = 'SIM';
   }
 
-  // 2. Микрофон
   try { await audio.start(); } catch (e) { toast('Микрофон недоступен.', 4000); }
 
-  // 3. 3D — последним
   resize2d(); resize3d();
   try {
     if (typeof THREE === 'undefined') throw new Error('Three.js не загружен');
@@ -1113,7 +1214,6 @@ async function boot() {
     camState.theta = Cfg.VIEW_ROT_Z * Math.PI / 180;
     camState.apply();
   } catch (e) {
-    console.error('3D init failed:', e);
     threeJSAvailable = false;
     toast('3D недоступен: ' + e.message, 7000);
     state.view = '2d';
@@ -1125,12 +1225,12 @@ async function boot() {
   requestAnimationFrame(tick);
 
   showHint(
-    'v12 · PEAKS/VOXEL:\n' +
+    'v13 · PEAKS/VOXEL:\n' +
     '1) ОБНУЛ над целью\n' +
     '2) Взмахи = X, наклоны = Y\n' +
     '3) VOXEL → 3D-столбики\n' +
-    '4) PEAKS → плавные пики\n' +
-    '5) Drag = вращение, pinch = зум',
+    '4) PEAKS → пики + сетка\n' +
+    '5) Поле расширяется автоматически',
     11000
   );
 }
