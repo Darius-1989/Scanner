@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
-<title>Томограф · v15.3 (AR final fix)</title>
+<title>Томограф · v15.4 (AR definitive fix)</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
   html,body{height:100%;overflow:hidden;background:#05050a;color:#ddd;font:13px/1.2 sans-serif;user-select:none}
@@ -1606,9 +1606,9 @@ document.getElementById('btn-export').onclick = () => {
    BOOT
    ============================================================ */
 async function boot() {
-  // ★★★ ИСПРАВЛЕНИЕ ДЛЯ ANDROID CHROME 159 ★★★
+  // ★★★ ИСПРАВЛЕНИЕ ДЛЯ ANDROID CHROME 147+ (включая 159) ★★★
   // Принудительно заставляем Three.js использовать XRWebGLLayer
-  // вместо XRProjectionLayer, который ломается на Android
+  // вместо XRProjectionLayer, который не работает на Android
   if (navigator.xr) {
     try {
       delete XRWebGLBinding.prototype.createProjectionLayer;
@@ -1652,7 +1652,7 @@ async function boot() {
   requestAnimationFrame(tick);
 
   showHint(
-    'v15.3 · AR режим:\n' +
+    'v15.4 · AR режим:\n' +
     '1) Отсканируйте цель\n' +
     '2) Нажмите AR\n' +
     '3) Наведите на пол и коснитесь\n' +
