@@ -3,29 +3,48 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
-<title>Томограф · v13</title>
+<title>Томограф · v14</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
   html,body{height:100%;overflow:hidden;background:#05050a;color:#ddd;font:13px/1.2 sans-serif;user-select:none}
-  #app{display:flex;flex-direction:column;height:100dvh}
-  #topbar,#bottombar{background:#0d0d14;flex:0 0 auto;display:flex;align-items:center;padding:6px 8px;gap:6px;flex-wrap:wrap}
-  #topbar{justify-content:space-around;font-size:12px;border-bottom:1px solid #222}
-  #topbar>span{flex:1 0 auto;text-align:center;white-space:nowrap;overflow:hidden}
-  #lbl-debug{flex:0 0 100%;font-size:10px;color:#888;font-family:monospace;margin-top:2px;text-align:center}
-  #content{flex:1;position:relative;overflow:hidden}
+  
+  /* ФИКСИРУЕМ ПРИЛОЖЕНИЕ НА ЭКРАНЕ */
+  #app{display:flex;flex-direction:column;height:100dvh;position:fixed;top:0;left:0;right:0;bottom:0;overflow:hidden}
+  
+  /* ФИКСИРУЕМ ВЕРХНЮЮ ПАНЕЛЬ */
+  #topbar{background:#0d0d14;flex:0 0 auto;display:flex;align-items:center;padding:6px;gap:4px;
+    flex-wrap:nowrap;border-bottom:1px solid #222;position:relative;z-index:100;min-height:40px}
+  #topbar>span{flex:1;text-align:center;white-space:nowrap;overflow:hidden;font-size:11px}
+  
+  #lbl-debug{position:absolute;top:40px;left:0;right:0;height:16px;line-height:16px;
+    background:rgba(0,0,0,0.6);font-size:9px;color:#888;text-align:center;z-index:99;pointer-events:none}
+    
+  #content{flex:1;position:relative;overflow:hidden;background:transparent}
   #view2d,#view3d{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
   #view2d{background:#000;display:none}
-  #bottombar{border-top:1px solid #222;justify-content:space-between}
-  #bottombar button{flex:1;min-width:48px;padding:10px 2px;font-size:10px;background:#1a1a24;color:#ddd;
-    border:1px solid #333;border-radius:6px;font-weight:600;cursor:pointer}
+  
+  /* НИЖНЯЯ ПАНЕЛЬ */
+  #bottombar{background:#0d0d14;border-top:1px solid #222;justify-content:space-between;
+    flex:0 0 auto;display:flex;align-items:center;padding:6px;gap:4px;flex-wrap:nowrap;z-index:100;min-height:48px}
+  #bottombar button{flex:1;min-width:44px;padding:8px 2px;font-size:10px;background:#1a1a24;color:#ddd;
+    border:1px solid #333;border-radius:6px;font-weight:600;cursor:pointer;white-space:nowrap}
   #bottombar button:active{background:#2a2a3a}
   #btn-stop{background:#b02020!important;border-color:#d04040!important}
   #btn-zero{background:#25701f!important;border-color:#3a9032!important}
   #btn-iso{background:#6a4a0d!important;border-color:#9a7a1a!important}
+  
+  /* ПАНЕЛЬ ПОЛЗУНКОВ */
+  #slider-panel{display:none;position:absolute;bottom:10px;left:10px;right:10px;
+    background:rgba(20,20,30,0.85);padding:10px;border-radius:8px;z-index:50;
+    flex-direction:column;gap:8px;border:1px solid #333}
+  .slider-row{display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#ccc}
+  .slider-row input[type=range]{width:65%}
+
   #hint{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:rgba(0,0,0,.85);
-    padding:14px 20px;border-radius:8px;text-align:center;font-size:14px;color:#8cf;display:none;z-index:50;pointer-events:none;white-space:pre-line}
+    padding:14px 20px;border-radius:8px;text-align:center;font-size:14px;color:#8cf;display:none;z-index:150;pointer-events:none;white-space:pre-line}
   #hint.show{display:block}
-  #modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:100;overflow-y:auto;padding:16px}
+  
+  #modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:200;overflow-y:auto;padding:16px}
   #modal.open{display:block}
   #modal .sheet{max-width:520px;margin:0 auto;background:#14141c;border-radius:10px;padding:16px}
   #modal h2{font-size:16px;margin-bottom:12px;color:#eee}
@@ -41,7 +60,7 @@
   #modal .full{width:100%;margin:6px 0}
   #modal .full.red{background:#5a2020;border-color:#833}
   #toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:rgba(30,30,40,.95);
-    color:#fff;padding:12px 18px;border-radius:8px;font-size:13px;max-width:90vw;text-align:center;z-index:200;
+    color:#fff;padding:12px 18px;border-radius:8px;font-size:13px;max-width:90vw;text-align:center;z-index:300;
     box-shadow:0 4px 20px rgba(0,0,0,.5);display:none;pointer-events:none}
 </style>
 </head>
@@ -53,13 +72,27 @@
     <span id="lbl-yaw">ψ 0°</span>
     <span id="lbl-pitch">β 0°</span>
     <span id="lbl-state">ЖДУ</span>
-    <span id="lbl-debug">—</span>
   </div>
+  <div id="lbl-debug">—</div>
+  
   <div id="content">
     <canvas id="view2d"></canvas>
     <canvas id="view3d"></canvas>
+    
+    <div id="slider-panel">
+      <div class="slider-row">
+        <span>Smooth Base</span>
+        <input type="range" id="sl-base" min="0" max="3" step="0.1" value="0.3">
+      </div>
+      <div class="slider-row">
+        <span>Smooth Voxel</span>
+        <input type="range" id="sl-voxel" min="0" max="3" step="0.1" value="0.3">
+      </div>
+    </div>
+    
     <div id="hint"></div>
   </div>
+  
   <div id="bottombar">
     <button id="btn-src">PIN</button>
     <button id="btn-view">3D</button>
@@ -95,8 +128,8 @@
    ============================================================ */
 const DEFAULT_CFG = {
   N: 150,
-  SCAN_SIZE_MIN: 40.0,   // минимальный размер поля (см)
-  SCAN_SIZE_AUTO: true,  // автоподстройка
+  SCAN_SIZE_MIN: 40.0,
+  SCAN_SIZE_AUTO: true,
   SHAFT_CM: 40.0,
   BODY_HZ: 0.35,
   PITCH_GAIN: 2.0,
@@ -106,7 +139,8 @@ const DEFAULT_CFG = {
   GAIN: 1.0,
   GAMMA: 1.8,
   SHARPEN: 1.5,
-  BLUR: 0.3,
+  BLUR_BASE: 0.3,
+  BLUR_VOXEL: 0.3,
   INV_X: false, INV_Y: false,
   MOUNT_DIR: 'up',
   COIL_RATIO_X: 1.0,
@@ -123,9 +157,7 @@ const Cfg = JSON.parse(JSON.stringify(DEFAULT_CFG));
 try {
   const s = JSON.parse(localStorage.getItem('tomograf.cfg') || 'null');
   if (s) {
-    // Совместимость: удаляем старые ключи, если они есть
-    delete s.F_FERROUS; delete s.F_COLOR; delete s.F_FOIL;
-    delete s.SCAN_SIZE; // теперь SCAN_SIZE_MIN
+    delete s.F_FERROUS; delete s.F_COLOR; delete s.F_FOIL; delete s.SCAN_SIZE; delete s.BLUR;
     Object.assign(Cfg, s);
   }
 } catch(e){}
@@ -210,7 +242,7 @@ function getCoilVec(){
 }
 
 /* ============================================================
-   ENGINE — с динамическим размером поля и сэмплами
+   ENGINE
    ============================================================ */
 class Engine {
   constructor() { this.reset(); }
@@ -221,14 +253,13 @@ class Engine {
     this.trail    = new Float32Array(N*N);
     this.curGx = this.curGy = N >> 1;
     this.coordHistory = [];
-    this._cachedNorm = null;
-    this._normDirty = true;
-
-    // Динамический размер поля
+    
     this.scanSize = Cfg.SCAN_SIZE_MIN;
-    this.samples = [];        // {x, y, val}
-    this.maxAbsCoord = 0;
-    this._lastRebuildScanSize = this.scanSize;
+    this.samples = [];
+    
+    this._cachedNormBase = null;
+    this._cachedNormVoxel = null;
+    this._normDirty = true;
   }
 
   getHalfSize() { return this.scanSize / 2; }
@@ -272,7 +303,6 @@ class Engine {
     const rx = Cfg.INV_X ? -fx : fx;
     const ry = Cfg.INV_Y ? -useY : useY;
 
-    // АВТО-ПОДСТРОЙКА: если точка выходит за границы — расширяем поле
     if (Cfg.SCAN_SIZE_AUTO) {
       const absR = Math.max(Math.abs(rx), Math.abs(ry));
       if (absR > this.scanSize / 2 * 0.92) {
@@ -284,11 +314,9 @@ class Engine {
       }
     }
 
-    // Сохраняем сэмпл
     this.samples.push({ x: rx, y: ry, val: val });
     if (this.samples.length > 20000) this.samples.shift();
 
-    // Проекция в сетку
     const [gx, gy] = this.getGridCoords(rx, ry);
     this.curGx = gx; this.curGy = gy;
     const N = this.N;
@@ -309,7 +337,6 @@ class Engine {
     this._normDirty = true;
   }
 
-  // Пересчёт сетки после изменения scanSize
   _rebuildGridFromSamples() {
     this.gridSig.fill(0);
     const N = this.N;
@@ -329,13 +356,13 @@ class Engine {
     this._normDirty = true;
   }
 
-  process2D() {
-    if (!this._normDirty && this._cachedNorm) return this._cachedNorm;
+  process2D(blurVal) {
     const N = this.N, total = N*N, g = this.gridSig;
     let mx = 0, mn = Infinity;
     for (let i = 0; i < total; i++) { const v=g[i]; if (v>mx) mx=v; if (v<mn) mn=v; }
     const norm = new Float32Array(total);
-    if (mx <= 0) { this._cachedNorm = norm; this._normDirty = false; return norm; }
+    if (mx <= 0) return norm;
+    
     const rng = mx-mn;
     for (let i = 0; i < total; i++) norm[i] = rng > 1e-6 ? (g[i]-mn)/rng : 0;
 
@@ -351,27 +378,23 @@ class Engine {
         for (let i = 0; i < total; i++) norm[i] = krig[i];
       } catch(e) {}
     }
-    if (Cfg.BLUR > 0.05) gaussianBlur2D(norm, N, Cfg.BLUR);
+    if (blurVal > 0.05) gaussianBlur2D(norm, N, blurVal);
     const gam = Math.max(0.2, Cfg.GAMMA);
     for (let i = 0; i < total; i++) norm[i] = Math.pow(Math.max(0, norm[i]), gam);
     if (Cfg.SHARPEN > 0.05) {
       const blur = new Float32Array(norm); gaussianBlur2D(blur, N, 1.0);
       for (let i = 0; i < total; i++) norm[i] = Math.max(0, Math.min(1, norm[i] + Cfg.SHARPEN*(norm[i]-blur[i])));
     }
-    this._cachedNorm = norm; this._normDirty = false;
     return norm;
   }
 
-  // Реальный bbox в сантиметрах
   computeBBoxCm() {
     if (this.samples.length === 0) return null;
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
     for (const s of this.samples) {
       if (s.val < 0.12) continue;
-      if (s.x < minX) minX = s.x;
-      if (s.x > maxX) maxX = s.x;
-      if (s.y < minY) minY = s.y;
-      if (s.y > maxY) maxY = s.y;
+      if (s.x < minX) minX = s.x; if (s.x > maxX) maxX = s.x;
+      if (s.y < minY) minY = s.y; if (s.y > maxY) maxY = s.y;
     }
     if (minX === Infinity) return null;
     return { minX, maxX, minY, maxY };
@@ -595,7 +618,7 @@ function render2D() {
 }
 
 /* ============================================================
-   3D VIEW (Three.js)
+   3D VIEW
    ============================================================ */
 const canvas3d = document.getElementById('view3d');
 let scene = null, camera = null, renderer = null;
@@ -603,7 +626,6 @@ let renderMode = 'heightmap';
 let threeJSAvailable = false;
 let lastRebuildTime = 0;
 let needsRebuild = true;
-let heightmapMesh = null, voxelMesh = null, gridMesh = null;
 
 const camState = {
   theta: 30 * Math.PI / 180,
@@ -624,16 +646,23 @@ function initThreeJS() {
   if (typeof THREE === 'undefined') throw new Error('Three.js не загружен');
   const w = canvas3d.clientWidth || 800;
   const h = canvas3d.clientHeight || 600;
+
   scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x05050a);
+  scene.background = null; // Прозрачный фон
+
   camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 5000);
   camState.apply();
-  renderer = new THREE.WebGLRenderer({ canvas: canvas3d, antialias: true });
+
+  // ВАЖНО: alpha: true делает фон canvas прозрачным
+  renderer = new THREE.WebGLRenderer({ canvas: canvas3d, antialias: true, alpha: true });
+  renderer.setClearColor(0x000000, 0);
   renderer.setSize(w, h, false);
   renderer.setPixelRatio(Math.min(dpr, 2));
+
   scene.add(new THREE.AmbientLight(0xffffff, 0.6));
   const d1 = new THREE.DirectionalLight(0xffffff, 0.85); d1.position.set(1, 2, 1); scene.add(d1);
   const d2 = new THREE.DirectionalLight(0xaaccff, 0.35); d2.position.set(-1, 0.5, -1); scene.add(d2);
+
   threeJSAvailable = true;
   bindCameraControls();
   animateThreeJS();
@@ -705,145 +734,86 @@ function clearDataMeshes() {
       child.material.dispose();
     }
   });
-  heightmapMesh = null;
-  voxelMesh = null;
-  gridMesh = null;
 }
 
-/* --- Сетка для heightmap (серые линии поверх) --- */
-function buildGridOverlay(N, scanSize, heights, zscale, step) {
-  const positions = [];
-  const half = scanSize / 2;
-  const cellSize = scanSize / (N - 1);
-
-  // Линии вдоль X (для каждой step-й строки)
-  for (let row = 0; row < N; row += step) {
-    for (let col = 0; col < N - 1; col++) {
-      const i0 = row * N + col;
-      const i1 = row * N + (col + 1);
-      const x0 = -half + col * cellSize;
-      const x1 = -half + (col + 1) * cellSize;
-      const y0 = -half + row * cellSize;
-      const y1 = y0;
-      const z0 = heights[i0] * zscale + 0.05;
-      const z1 = heights[i1] * zscale + 0.05;
-      positions.push(x0, y0, z0, x1, y1, z1);
-    }
-  }
-  // Линии вдоль Y (для каждого step-го столбца)
-  for (let col = 0; col < N; col += step) {
-    for (let row = 0; row < N - 1; row++) {
-      const i0 = row * N + col;
-      const i1 = (row + 1) * N + col;
-      const x0 = -half + col * cellSize;
-      const x1 = x0;
-      const y0 = -half + row * cellSize;
-      const y1 = -half + (row + 1) * cellSize;
-      const z0 = heights[i0] * zscale + 0.05;
-      const z1 = heights[i1] * zscale + 0.05;
-      positions.push(x0, y0, z0, x1, y1, z1);
-    }
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  const mat = new THREE.LineBasicMaterial({ color: 0x888888, transparent: true, opacity: 0.45 });
-  return new THREE.LineSegments(geo, mat);
-}
-
-/* --- HEIGHTMAP --- */
+/* --- HEIGHTMAP (С ПРОЗРАЧНОСТЬЮ И ШЕЙДЕРОМ) --- */
 function rebuildHeightmap3D() {
   clearDataMeshes();
   const N = engine.N;
-  const norm = engine.process2D();
+  const norm = engine.process2D(Cfg.BLUR_BASE);
   const SCAN = engine.scanSize;
   const zscale = SCAN * 0.35;
 
   const geo = new THREE.PlaneGeometry(SCAN, SCAN, N-1, N-1);
   const pos = geo.attributes.position;
-  const colors = new Float32Array(N * N * 3);
-  const heights = new Float32Array(N * N);
+  
+  // 4 компонента: r, g, b, a
+  const colors = new Float32Array(N * N * 4);
 
   for (let row = 0; row < N; row++) {
     for (let col = 0; col < N; col++) {
       const i = row * N + col;
       const srcRow = N - 1 - row;
       const v = norm[srcRow * N + col];
-      heights[i] = v;
       pos.setZ(i, v * zscale);
 
       const pi = Math.min(255, Math.max(0, Math.round(v * 255)));
-      colors[i*3]   = THERMAL_PALETTE[pi*3] / 255;
-      colors[i*3+1] = THERMAL_PALETTE[pi*3+1] / 255;
-      colors[i*3+2] = THERMAL_PALETTE[pi*3+2] / 255;
+      colors[i*4]   = THERMAL_PALETTE[pi*3] / 255;
+      colors[i*4+1] = THERMAL_PALETTE[pi*3+1] / 255;
+      colors[i*4+2] = THERMAL_PALETTE[pi*3+2] / 255;
+      
+      // Если сигнал слабый — полностью прозрачный
+      colors[i*4+3] = v < 0.05 ? 0.0 : 0.8; // 80% opacity = 20% прозрачности
     }
   }
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 4));
   geo.computeVertexNormals();
 
-  const mat = new THREE.MeshPhongMaterial({
-    vertexColors: true,
-    side: THREE.DoubleSide,
-    shininess: 20,
+  // Кастомный шейдер для поддержки вершинной прозрачности и простого освещения
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uLightDir: { value: new THREE.Vector3(1, 2, 1).normalize() }
+    },
+    vertexShader: `
+      attribute vec4 color;
+      varying vec4 vColor;
+      varying vec3 vNormal;
+      void main() {
+        vColor = color;
+        vNormal = normalize(normalMatrix * normal);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec4 vColor;
+      varying vec3 vNormal;
+      uniform vec3 uLightDir;
+      void main() {
+        if (vColor.a < 0.01) discard;
+        float light = max(0.0, dot(vNormal, uLightDir));
+        gl_FragColor = vec4(vColor.rgb * (0.5 + 0.5 * light), vColor.a);
+      }
+    `,
+    transparent: true,
+    side: THREE.DoubleSide
   });
+
   const mesh = new THREE.Mesh(geo, mat);
   mesh.rotation.x = -Math.PI / 2;
   scene.add(mesh);
-  heightmapMesh = mesh;
 
-  // Сетка поверх
-  if (N > 30) {
-    const step = Math.max(2, Math.floor(N / 15));
-    const gridHeights = new Float32Array(N * N);
-    // heights по оригинальной ориентации — нужно пересчитать без flip для сетки
-    for (let row = 0; row < N; row++) {
-      for (let col = 0; col < N; col++) {
-        gridHeights[row * N + col] = norm[row * N + col];
-      }
-    }
-    // Пересоздаём сетку в мировых координатах (без flip)
-    const SCAN_HALF = SCAN / 2;
-    const cellSize = SCAN / (N - 1);
-    const gridPositions = [];
-    for (let row = 0; row < N; row += step) {
-      for (let col = 0; col < N - 1; col++) {
-        const i0 = row * N + col;
-        const i1 = row * N + (col + 1);
-        const x0 = -SCAN_HALF + col * cellSize;
-        const x1 = -SCAN_HALF + (col + 1) * cellSize;
-        const z0 = -SCAN_HALF + row * cellSize;
-        const z1 = z0;
-        const y0 = gridHeights[i0] * zscale + 0.03;
-        const y1 = gridHeights[i1] * zscale + 0.03;
-        gridPositions.push(x0, y0, z0, x1, y1, z1);
-      }
-    }
-    for (let col = 0; col < N; col += step) {
-      for (let row = 0; row < N - 1; row++) {
-        const i0 = row * N + col;
-        const i1 = (row + 1) * N + col;
-        const x0 = -SCAN_HALF + col * cellSize;
-        const x1 = x0;
-        const z0 = -SCAN_HALF + row * cellSize;
-        const z1 = -SCAN_HALF + (row + 1) * cellSize;
-        const y0 = gridHeights[i0] * zscale + 0.03;
-        const y1 = gridHeights[i1] * zscale + 0.03;
-        gridPositions.push(x0, y0, z0, x1, y1, z1);
-      }
-    }
-    const gGeo = new THREE.BufferGeometry();
-    gGeo.setAttribute('position', new THREE.Float32BufferAttribute(gridPositions, 3));
-    const gMat = new THREE.LineBasicMaterial({ color: 0x909090, transparent: true, opacity: 0.4 });
-    const gMesh = new THREE.LineSegments(gGeo, gMat);
-    scene.add(gMesh);
-    gridMesh = gMesh;
-  }
+  // Плоская сетка на полу
+  const gridHelper = new THREE.GridHelper(SCAN, 20, 0x777777, 0x333333);
+  gridHelper.position.y = -1.0; // Опускаем ниже модели
+  scene.add(gridHelper);
 }
 
 /* --- VOXEL --- */
 function rebuildVoxel3D() {
   clearDataMeshes();
   const N = engine.N;
-  const norm = engine.process2D();
+  const norm = engine.process2D(Cfg.BLUR_VOXEL);
   const SCAN = engine.scanSize;
   const cellSize = SCAN / N;
   const step = Math.max(1, Math.floor(N / 100));
@@ -870,13 +840,14 @@ function rebuildVoxel3D() {
     }
   }
   if (instances.length === 0) return;
-  if (instances.length > 25000) { toast('Слишком много вокселей: ' + instances.length); return; }
+  if (instances.length > 25000) { toast('Слишком много вокселей'); return; }
 
   const geo = new THREE.BoxGeometry(voxelSize, 1, voxelSize);
-  const mat = new THREE.MeshLambertMaterial();
+  const mat = new THREE.MeshLambertMaterial({ transparent: true, opacity: 0.9 });
   const mesh = new THREE.InstancedMesh(geo, mat, instances.length);
   const dummy = new THREE.Object3D();
   const color = new THREE.Color();
+  
   for (let i = 0; i < instances.length; i++) {
     const inst = instances[i];
     dummy.position.set(inst.x, inst.y, inst.z);
@@ -889,10 +860,13 @@ function rebuildVoxel3D() {
   mesh.instanceMatrix.needsUpdate = true;
   if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   scene.add(mesh);
-  voxelMesh = mesh;
+
+  // Плоская сетка на полу
+  const gridHelper = new THREE.GridHelper(SCAN, 20, 0x777777, 0x333333);
+  gridHelper.position.y = -1.0;
+  scene.add(gridHelper);
 }
 
-// ВАЖНО: rebuild теперь НЕ трогает камеру
 function draw3D() {
   if (!threeJSAvailable) return;
   const now = performance.now();
@@ -906,7 +880,6 @@ function draw3D() {
   needsRebuild = false;
 }
 
-// Ручное центрирование камеры — только по кнопкам СТОП/ОБНУЛ или смене режима
 function autoCenterCamera(force) {
   const bbox = engine.computeBBoxCm();
   if (bbox) {
@@ -945,6 +918,7 @@ const state = {
   sim: { x:0, y:0, sig:0, freq:0, active:true },
   isAndroid: /Android/i.test(navigator.userAgent),
 };
+
 const UI = {
   freq: document.getElementById('lbl-freq'),
   sig: document.getElementById('lbl-sig'),
@@ -961,7 +935,11 @@ const UI = {
   settings: document.getElementById('btn-settings'),
   modal: document.getElementById('modal'),
   toast: document.getElementById('toast'),
+  sliderPanel: document.getElementById('slider-panel'),
+  slBase: document.getElementById('sl-base'),
+  slVoxel: document.getElementById('sl-voxel'),
 };
+
 function toast(msg, ms=3000) {
   UI.toast.textContent = msg;
   UI.toast.style.display = 'block';
@@ -975,6 +953,19 @@ function showHint(msg, ms=4000) {
   UI.hint._t = setTimeout(() => UI.hint.classList.remove('show'), ms);
 }
 
+UI.slBase.oninput = (e) => {
+  Cfg.BLUR_BASE = parseFloat(e.target.value);
+  engine._cachedNormBase = null;
+  needsRebuild = true;
+};
+UI.slVoxel.oninput = (e) => {
+  Cfg.BLUR_VOXEL = parseFloat(e.target.value);
+  engine._cachedNormVoxel = null;
+  needsRebuild = true;
+};
+UI.slBase.value = Cfg.BLUR_BASE;
+UI.slVoxel.value = Cfg.BLUR_VOXEL;
+
 UI.srcBtn.onclick = () => {
   state.source = state.source === 'pinpoint' ? 'sim' : 'pinpoint';
   UI.srcBtn.textContent = state.source === 'pinpoint' ? 'PIN' : 'SIM';
@@ -984,6 +975,7 @@ UI.viewBtn.onclick = () => {
   UI.viewBtn.textContent = state.view === '3d' ? '3D' : '2D';
   canvas2d.style.display = state.view === '2d' ? 'block' : 'none';
   canvas3d.style.display = state.view === '3d' ? 'block' : 'none';
+  UI.sliderPanel.style.display = state.view === '3d' ? 'flex' : 'none';
   if (state.view === '3d' && threeJSAvailable) resize3d();
 };
 UI.isoBtn.onclick = () => {
@@ -991,6 +983,7 @@ UI.isoBtn.onclick = () => {
   if (state.view === '2d') {
     state.view = '3d'; UI.viewBtn.textContent = '3D';
     canvas2d.style.display='none'; canvas3d.style.display='block';
+    UI.sliderPanel.style.display = 'flex';
     resize3d();
   }
   renderMode = renderMode === 'voxel' ? 'heightmap' : 'voxel';
@@ -1024,6 +1017,7 @@ UI.zero.onclick = () => {
   if (!ok) toast('Датчики ещё не получают данные.', 3000);
   else showHint('Обнулено. Взмахи = X, наклоны вверх/вниз = Y.', 4000);
 };
+
 window.addEventListener('mousemove', (e) => {
   if (state.source !== 'sim') return;
   const w = window.innerWidth, h = window.innerHeight;
@@ -1035,7 +1029,6 @@ window.addEventListener('mousemove', (e) => {
 });
 function randn() { return Math.sqrt(-2*Math.log(Math.random()))*Math.cos(2*Math.PI*Math.random()); }
 
-// Профиль звука — упрощённая калибровка RMS
 let profileState = null;
 function startProfile() {
   profileState = { samples: [], tEnd: performance.now() + 5000 };
@@ -1124,7 +1117,6 @@ const SETTINGS_SPEC = [
   { key:'GAIN',          label:'Gain',                 min:0.1,max:5,   step:0.05, fmt:v=>v.toFixed(2) },
   { key:'GAMMA',         label:'Gamma',                min:0.5,max:3,   step:0.05, fmt:v=>v.toFixed(2) },
   { key:'SHARPEN',       label:'Unsharp',              min:0,  max:3,   step:0.05, fmt:v=>v.toFixed(2) },
-  { key:'BLUR',          label:'Smooth (Gauss)',       min:0,  max:3,   step:0.05, fmt:v=>v.toFixed(2) },
 ];
 const CHECKBOX_SPEC = [
   { key:'INV_X',         label:'Инверсия X' },
@@ -1222,15 +1214,16 @@ async function boot() {
     canvas3d.style.display = 'none';
   }
 
+  UI.sliderPanel.style.display = state.view === '3d' ? 'flex' : 'none';
   requestAnimationFrame(tick);
 
   showHint(
-    'v13 · PEAKS/VOXEL:\n' +
+    'v14 · PEAKS/VOXEL:\n' +
     '1) ОБНУЛ над целью\n' +
     '2) Взмахи = X, наклоны = Y\n' +
     '3) VOXEL → 3D-столбики\n' +
     '4) PEAKS → пики + сетка\n' +
-    '5) Поле расширяется автоматически',
+    '5) Прозрачность включена',
     11000
   );
 }
