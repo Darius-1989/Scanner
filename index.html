@@ -1609,6 +1609,20 @@ document.getElementById('btn-export').onclick = () => {
    BOOT
    ============================================================ */
 async function boot() {
+  // --- НАЧАЛО ИСПРАВЛЕНИЯ ДЛЯ ANDROID CHROME ---
+  if (navigator.xr) {
+    try {
+      // Принудительно заставляем Three.js использовать XRWebGLLayer
+      // вместо XRProjectionLayer, который ломается на Android
+      delete XRWebGLBinding.prototype.createProjectionLayer;
+      delete XRRenderState.prototype.layers;
+      console.log('WebXR: Применён обходной путь для Android (XRWebGLLayer)');
+    } catch (e) {
+      console.warn('WebXR workaround failed:', e);
+    }
+  }
+  // --- КОНЕЦ ИСПРАВЛЕНИЯ ---
+
   // 1. Датчики
   try {
     const ok = await imu.requestPermission();
