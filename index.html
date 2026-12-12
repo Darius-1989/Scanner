@@ -3,11 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
-<title>Томограф · v14.1</title>
+<title>Томограф · v15.1 (AR fix)</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
   html,body{height:100%;overflow:hidden;background:#05050a;color:#ddd;font:13px/1.2 sans-serif;user-select:none}
-  
   #app{display:flex;flex-direction:column;height:100dvh;position:fixed;top:0;left:0;right:0;bottom:0;overflow:hidden}
   
   #topbar{background:#0d0d14;flex:0 0 auto;display:flex;align-items:center;padding:6px;gap:4px;
@@ -29,6 +28,7 @@
   #btn-stop{background:#b02020!important;border-color:#d04040!important}
   #btn-zero{background:#25701f!important;border-color:#3a9032!important}
   #btn-iso{background:#6a4a0d!important;border-color:#9a7a1a!important}
+  #btn-ar{background:#1a5a8a!important;border-color:#2a7ab8!important}
   
   #slider-panel{display:none;position:absolute;bottom:10px;left:10px;right:10px;
     background:rgba(20,20,30,0.85);padding:10px;border-radius:8px;z-index:50;
@@ -58,6 +58,24 @@
   #toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:rgba(30,30,40,.95);
     color:#fff;padding:12px 18px;border-radius:8px;font-size:13px;max-width:90vw;text-align:center;z-index:300;
     box-shadow:0 4px 20px rgba(0,0,0,.5);display:none;pointer-events:none}
+
+  /* AR HUD */
+  #ar-hud{display:none;position:fixed;inset:0;z-index:150;pointer-events:none;color:#fff;
+    font-family:sans-serif}
+  #ar-hud.active{display:block}
+  #ar-hud .hint{position:absolute;top:15%;left:50%;transform:translateX(-50%);
+    background:rgba(0,0,0,.75);padding:10px 18px;border-radius:20px;font-size:14px;text-align:center;
+    pointer-events:none;white-space:nowrap;max-width:90vw}
+  #ar-hud .close-btn{position:absolute;top:20px;right:20px;width:44px;height:44px;
+    background:rgba(180,32,32,.9);border:1px solid #ff5555;border-radius:50%;
+    color:#fff;font-size:20px;font-weight:bold;display:flex;align-items:center;justify-content:center;
+    pointer-events:auto;cursor:pointer;z-index:151}
+  #ar-hud .crosshair{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+    width:60px;height:60px;border:2px solid rgba(255,255,255,.5);border-radius:50%;
+    pointer-events:none;opacity:0;transition:opacity .2s}
+  #ar-hud .crosshair.visible{opacity:1;border-color:#00ffcc}
+  #ar-hud .crosshair::after{content:'';position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+    width:10px;height:10px;background:#00ffcc;border-radius:50%}
 </style>
 </head>
 <body>
@@ -90,13 +108,20 @@
   </div>
   
   <div id="bottombar">
-    <button id="btn-src">PIN</button>
+    <button id="btn-ar">AR</button>
     <button id="btn-view">3D</button>
     <button id="btn-iso">VOXEL</button>
     <button id="btn-zero">ОБНУЛ</button>
     <button id="btn-stop">СТОП</button>
     <button id="btn-settings">НАСТР</button>
   </div>
+</div>
+
+<!-- AR HUD -->
+<div id="ar-hud">
+  <div class="hint" id="ar-hint">Наведите на горизонтальную поверхность</div>
+  <div class="crosshair" id="ar-crosshair"></div>
+  <div class="close-btn" id="btn-ar-close">✕</div>
 </div>
 
 <div id="modal"><div class="sheet">
@@ -108,6 +133,7 @@
   </div>
   <button class="full" id="btn-profile" style="background:#1f4a2d; border-color:#2a6a3d;">🎤 Калибровка звука (5 сек)</button>
   <button class="full red" id="btn-def">СБРОС НА ДЕФОЛТ</button>
+  <button class="full" id="btn-reset-ar" style="background:#3a2a1a; border-color:#5a4a2a; color:#ffcc88;">🔄 Сбросить AR привязку</button>
   <button class="full" id="btn-export">💾 Экспорт .json</button>
   <button class="full" id="btn-close-modal">Закрыть</button>
 </div></div>
@@ -250,17 +276,10 @@ class Engine {
     this.trail    = new Float32Array(N*N);
     this.curGx = this.curGy = N >> 1;
     this.coordHistory = [];
-    
     this.scanSize = Cfg.SCAN_SIZE_MIN;
     this.samples = [];
-    
-    this._cachedNormBase = null;
-    this._cachedNormVoxel = null;
     this._normDirty = true;
   }
-
-  getHalfSize() { return this.scanSize / 2; }
-
   getGridCoords(cx, cy) {
     const half = this.scanSize / 2;
     const nx = (cx + half) / this.scanSize;
@@ -270,7 +289,6 @@ class Engine {
       Math.max(0, Math.min(this.N-1, Math.floor(ny * this.N))),
     ];
   }
-
   _trailDecay() { const t = this.trail; for (let i = 0; i < t.length; i++) t[i] *= 0.97; }
 
   addSample(sig, freq, cx, cy) {
@@ -359,7 +377,7 @@ class Engine {
     for (let i = 0; i < total; i++) { const v=g[i]; if (v>mx) mx=v; if (v<mn) mn=v; }
     const norm = new Float32Array(total);
     if (mx <= 0) return norm;
-    
+
     const rng = mx-mn;
     for (let i = 0; i < total; i++) norm[i] = rng > 1e-6 ? (g[i]-mn)/rng : 0;
 
@@ -383,7 +401,6 @@ class Engine {
       for (let i = 0; i < total; i++) norm[i] = Math.max(0, norm[i] + Cfg.SHARPEN*(norm[i]-blur[i]));
     }
 
-    // ФИНАЛЬНАЯ ПЕРЕНОРМИРОВКА (устраняет "потолок")
     let fMax = 0, fMin = Infinity;
     for (let i = 0; i < total; i++) {
       if (norm[i] > fMax) fMax = norm[i];
@@ -391,13 +408,10 @@ class Engine {
     }
     const fRng = fMax - fMin;
     if (fRng > 1e-6) {
-      for (let i = 0; i < total; i++) {
-        norm[i] = (norm[i] - fMin) / fRng;
-      }
+      for (let i = 0; i < total; i++) norm[i] = (norm[i] - fMin) / fRng;
     } else {
       norm.fill(0);
     }
-
     return norm;
   }
 
@@ -631,14 +645,14 @@ function render2D() {
 }
 
 /* ============================================================
-   3D VIEW
+   3D VIEW + AR
    ============================================================ */
 const canvas3d = document.getElementById('view3d');
 let scene = null, camera = null, renderer = null;
 let renderMode = 'heightmap';
 let threeJSAvailable = false;
-let lastRebuildTime = 0;
 let needsRebuild = true;
+let lastRebuildTime = 0;
 let userInteractedCamera = false;
 
 const camState = {
@@ -671,6 +685,7 @@ function initThreeJS() {
   renderer.setClearColor(0x000000, 0);
   renderer.setSize(w, h, false);
   renderer.setPixelRatio(Math.min(dpr, 2));
+  renderer.xr.enabled = true;
 
   scene.add(new THREE.AmbientLight(0xffffff, 0.6));
   const d1 = new THREE.DirectionalLight(0xffffff, 0.85); d1.position.set(1, 2, 1); scene.add(d1);
@@ -678,23 +693,32 @@ function initThreeJS() {
 
   threeJSAvailable = true;
   bindCameraControls();
-  animateThreeJS();
+  startRenderLoop();
 }
 
-function animateThreeJS() {
-  if (!threeJSAvailable) return;
-  requestAnimationFrame(animateThreeJS);
-  renderer.render(scene, camera);
+// ★ ИСПРАВЛЕНО: один цикл, один render, без дублирования
+function startRenderLoop() {
+  renderer.setAnimationLoop((time, frame) => {
+    if (arState.active && frame) {
+      onXRFrame(time, frame);
+    }
+    renderer.render(scene, camera);
+  });
 }
 
 function bindCameraControls() {
   const dom = canvas3d;
   let dragging = false, lastX = 0, lastY = 0, lastDist = 0;
+
   dom.addEventListener('pointerdown', (e) => {
-    if (e.isPrimary) { dragging = true; lastX = e.clientX; lastY = e.clientY; userInteractedCamera = true; }
+    if (e.isPrimary && !arState.active) {
+      dragging = true;
+      lastX = e.clientX; lastY = e.clientY;
+      userInteractedCamera = true;
+    }
   });
   dom.addEventListener('pointermove', (e) => {
-    if (!dragging || !threeJSAvailable) return;
+    if (!dragging || !threeJSAvailable || arState.active) return;
     const dx = e.clientX - lastX, dy = e.clientY - lastY;
     camState.theta -= dx * 0.008;
     camState.phi -= dy * 0.008;
@@ -706,6 +730,7 @@ function bindCameraControls() {
   dom.addEventListener('pointercancel', () => { dragging = false; });
 
   dom.addEventListener('touchstart', (e) => {
+    if (arState.active) return;
     if (e.touches.length === 2) {
       dragging = false;
       userInteractedCamera = true;
@@ -714,7 +739,9 @@ function bindCameraControls() {
         e.touches[0].clientY - e.touches[1].clientY);
     }
   }, { passive: true });
+
   dom.addEventListener('touchmove', (e) => {
+    if (arState.active) return;
     if (e.touches.length === 2 && threeJSAvailable) {
       const d = Math.hypot(
         e.touches[0].clientX - e.touches[1].clientX,
@@ -726,8 +753,9 @@ function bindCameraControls() {
       e.preventDefault();
     }
   }, { passive: false });
+
   dom.addEventListener('wheel', (e) => {
-    if (!threeJSAvailable) return;
+    if (!threeJSAvailable || arState.active) return;
     e.preventDefault();
     userInteractedCamera = true;
     camState.radius *= (e.deltaY < 0 ? 0.9 : 1.1);
@@ -751,7 +779,7 @@ function clearDataMeshes() {
   });
 }
 
-/* --- HEIGHTMAP (СИНХРОНИЗИРОВАННЫЙ) --- */
+/* --- HEIGHTMAP --- */
 function rebuildHeightmap3D() {
   clearDataMeshes();
   const N = engine.N;
@@ -872,7 +900,7 @@ function rebuildVoxel3D() {
   const mesh = new THREE.InstancedMesh(geo, mat, instances.length);
   const dummy = new THREE.Object3D();
   const color = new THREE.Color();
-  
+
   for (let i = 0; i < instances.length; i++) {
     const inst = instances[i];
     dummy.position.set(inst.x, inst.y, inst.z);
@@ -904,7 +932,6 @@ function draw3D() {
   needsRebuild = false;
 }
 
-/* --- АВТО-ЗУМ --- */
 function autoFitCamera(force) {
   if (!Cfg.AUTO_FIT_CAM && !force) return;
   if (userInteractedCamera) {
@@ -925,7 +952,6 @@ function autoFitCamera(force) {
     targetRadius = Math.max(40, maxRange * 2.5);
   }
 
-  // Плавная интерполяция
   camState.targetX += (targetX - camState.targetX) * 0.05;
   camState.targetZ += (targetZ - camState.targetZ) * 0.05;
   camState.radius += (targetRadius - camState.radius) * 0.05;
@@ -945,13 +971,329 @@ function resize3d() {
 window.addEventListener('resize', () => { resize2d(); resize3d(); });
 
 /* ============================================================
+   AR MODULE
+   ============================================================ */
+const arState = {
+  active: false,
+  session: null,
+  refSpace: null,
+  viewerSpace: null,
+  hitTestSource: null,
+  reticle: null,
+  anchor: null,
+  modelGroup: null,
+  lastHitPose: null,
+  isPlaced: false,
+  touchState: { startDist: 0, startScale: 1, startAngle: 0, startRotation: 0 },
+};
+
+const arHUD = document.getElementById('ar-hud');
+const arHint = document.getElementById('ar-hint');
+const arCrosshair = document.getElementById('ar-crosshair');
+
+async function enterAR() {
+  if (!navigator.xr) { toast('WebXR не поддерживается браузером', 4000); return; }
+  if (!threeJSAvailable || !renderer.xr) { toast('3D не готов', 4000); return; }
+  if (arState.active) return;
+
+  // Проверка поддержки immersive-ar
+  let supported = false;
+  try { supported = await navigator.xr.isSessionSupported('immersive-ar'); } catch(e){}
+  if (!supported) { toast('AR не поддерживается на этом устройстве', 5000); return; }
+
+  // Проверяем что есть данные для модели
+  if (engine.samples.length === 0) {
+    toast('Сначала отсканируйте цель', 4000);
+    return;
+  }
+
+  try {
+    const session = await navigator.xr.requestSession('immersive-ar', {
+      requiredFeatures: ['hit-test', 'anchors'],
+      optionalFeatures: ['dom-overlay'],
+      domOverlay: { root: arHUD },
+    });
+    arState.session = session;
+    arState.active = true;
+    arState.isPlaced = false;
+
+    arState.refSpace = await session.requestReferenceSpace('local');
+    arState.viewerSpace = await session.requestReferenceSpace('viewer');
+    arState.hitTestSource = await session.requestHitTestSource({ space: arState.viewerSpace });
+
+    // Reticle
+    const ringGeo = new THREE.RingGeometry(0.15, 0.18, 32).rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0x00ffcc, side: THREE.DoubleSide, transparent: true, opacity: 0.8 });
+    arState.reticle = new THREE.Mesh(ringGeo, ringMat);
+    arState.reticle.visible = false;
+    arState.reticle.matrixAutoUpdate = false;
+    scene.add(arState.reticle);
+
+    arHUD.classList.add('active');
+    arHint.textContent = 'Наведите на горизонтальную поверхность';
+    arCrosshair.classList.remove('visible');
+
+    document.getElementById('topbar').style.display = 'none';
+    document.getElementById('lbl-debug').style.display = 'none';
+    document.getElementById('bottombar').style.display = 'none';
+    document.getElementById('slider-panel').style.display = 'none';
+
+    session.addEventListener('end', onAREnd);
+    session.addEventListener('select', onARSelect);
+
+    canvas3d.addEventListener('touchstart', onARTouchStart, { passive: false });
+    canvas3d.addEventListener('touchmove', onARTouchMove, { passive: false });
+    canvas3d.addEventListener('touchend', onARTouchEnd);
+
+    await renderer.xr.setSession(session);
+
+  } catch (e) {
+    console.error('AR error:', e);
+    toast('AR недоступен: ' + (e.message || e.name), 5000);
+    arState.active = false;
+  }
+}
+
+async function exitAR() {
+  if (arState.session) {
+    try { await arState.session.end(); } catch (e) {}
+  }
+}
+
+function onAREnd() {
+  arState.active = false;
+  arState.session = null;
+  arState.hitTestSource = null;
+  arState.reticle = null;
+  arState.anchor = null;
+  arState.isPlaced = false;
+
+  // Удаляем модель из сцены (но не сам engine)
+  if (arState.modelGroup) {
+    scene.remove(arState.modelGroup);
+    arState.modelGroup = null;
+  }
+
+  arHUD.classList.remove('active');
+  document.getElementById('topbar').style.display = '';
+  document.getElementById('lbl-debug').style.display = '';
+  document.getElementById('bottombar').style.display = '';
+  document.getElementById('slider-panel').style.display = state.view === '3d' ? 'flex' : 'none';
+
+  canvas3d.removeEventListener('touchstart', onARTouchStart);
+  canvas3d.removeEventListener('touchmove', onARTouchMove);
+  canvas3d.removeEventListener('touchend', onARTouchEnd);
+
+  // Восстанавливаем обычный вид
+  needsRebuild = true;
+  lastRebuildTime = 0;
+  toast('AR завершён');
+}
+
+function onARSelect(event) {
+  if (!arState.lastHitPose || arState.isPlaced) return;
+
+  const hitPose = arState.lastHitPose;
+
+  // Создаём якорь
+  arState.session.createAnchor(hitPose.transform).then(anchor => {
+    arState.anchor = anchor;
+
+    const model = buildARModel();
+    if (!model) { toast('Нет данных для AR', 3000); return; }
+
+    // Позиционируем группу в точке попадания
+    model.position.set(
+      hitPose.transform.position.x,
+      hitPose.transform.position.y,
+      hitPose.transform.position.z
+    );
+    model.quaternion.set(
+      hitPose.transform.orientation.x,
+      hitPose.transform.orientation.y,
+      hitPose.transform.orientation.z,
+      hitPose.transform.orientation.w
+    );
+
+    // Масштаб: модель в см, WebXR в метрах → 1 см = 0.01 м
+    model.scale.set(0.01, 0.01, 0.01);
+
+    arState.modelGroup = model;
+    scene.add(model);
+
+    arState.reticle.visible = false;
+    arState.isPlaced = true;
+    arHint.textContent = 'Модель закреплена. 1 палец — поворот, 2 — масштаб';
+    arCrosshair.classList.remove('visible');
+  }).catch(err => {
+    console.error('Anchor error:', err);
+    toast('Не удалось закрепить модель', 3000);
+  });
+}
+
+function buildARModel() {
+  const group = new THREE.Group();
+  const N = engine.N;
+  const norm = engine.process2D(Cfg.BLUR_VOXEL);
+  const SCAN = engine.scanSize;
+  const cellSize = SCAN / N;
+  const step = Math.max(1, Math.floor(N / 100));
+  const maxHeight = SCAN * 0.22;
+  const voxelSize = cellSize * step * 0.85;
+
+  const half = SCAN / 2;
+  const instances = [];
+  for (let y = 0; y < N; y += step) {
+    for (let x = 0; x < N; x += step) {
+      const val = norm[y * N + x];
+      if (val < 0.12) continue;
+      const h = Math.max(0.2, val * maxHeight);
+      const px = -half + (x + 0.5) * cellSize;
+      const pz = -half + (y + 0.5) * cellSize;
+      const py = h / 2;
+      const pi = Math.min(255, Math.max(0, Math.round(val * 255)));
+      instances.push({
+        x: px, y: py, z: pz, h: h,
+        r: TOPO_PALETTE[pi*3] / 255,
+        g: TOPO_PALETTE[pi*3+1] / 255,
+        b: TOPO_PALETTE[pi*3+2] / 255,
+      });
+    }
+  }
+  if (instances.length === 0) return null;
+  if (instances.length > 25000) { toast('Слишком много вокселей для AR'); return null; }
+
+  const geo = new THREE.BoxGeometry(voxelSize, 1, voxelSize);
+  const mat = new THREE.MeshLambertMaterial({ transparent: true, opacity: 0.9 });
+  const mesh = new THREE.InstancedMesh(geo, mat, instances.length);
+  const dummy = new THREE.Object3D();
+  const color = new THREE.Color();
+
+  for (let i = 0; i < instances.length; i++) {
+    const inst = instances[i];
+    dummy.position.set(inst.x, inst.y, inst.z);
+    dummy.scale.set(1, inst.h, 1);
+    dummy.updateMatrix();
+    mesh.setMatrixAt(i, dummy.matrix);
+    color.setRGB(inst.r, inst.g, inst.b);
+    mesh.setColorAt(i, color);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  group.add(mesh);
+
+  // Плоская сетка под моделью
+  const gridHelper = new THREE.GridHelper(SCAN, 20, 0x777777, 0x333333);
+  gridHelper.position.y = -0.1;
+  group.add(gridHelper);
+
+  return group;
+}
+
+function onXRFrame(time, frame) {
+  if (!arState.active || !arState.hitTestSource) return;
+
+  const refSpace = arState.refSpace;
+
+  // Hit test для ретикла
+  if (!arState.isPlaced) {
+    const hitTestResults = frame.getHitTestResults(arState.hitTestSource);
+    if (hitTestResults.length > 0) {
+      const hitPose = hitTestResults[0].getPose(refSpace);
+      if (hitPose) {
+        arState.lastHitPose = hitPose;
+        if (arState.reticle) {
+          arState.reticle.visible = true;
+          arState.reticle.matrix.fromArray(hitPose.transform.matrix);
+          arState.reticle.matrixWorldNeedsUpdate = true;
+        }
+        arHint.textContent = 'Коснитесь экрана, чтобы разместить модель';
+        arCrosshair.classList.add('visible');
+      }
+    } else {
+      if (arState.reticle) arState.reticle.visible = false;
+      arHint.textContent = 'Наведите на горизонтальную поверхность';
+      arCrosshair.classList.remove('visible');
+    }
+  }
+
+  // Обновляем позицию модели по якорю (если он есть)
+  if (arState.anchor && arState.modelGroup) {
+    const anchorPose = frame.getPose(arState.anchor.anchorSpace, refSpace);
+    if (anchorPose) {
+      arState.modelGroup.position.set(
+        anchorPose.transform.position.x,
+        anchorPose.transform.position.y,
+        anchorPose.transform.position.z
+      );
+      arState.modelGroup.quaternion.set(
+        anchorPose.transform.orientation.x,
+        anchorPose.transform.orientation.y,
+        anchorPose.transform.orientation.z,
+        anchorPose.transform.orientation.w
+      );
+    }
+  }
+  // renderer.render вызывается в startRenderLoop()
+}
+
+/* --- Жесты в AR --- */
+function onARTouchStart(e) {
+  if (!arState.active || !arState.isPlaced || !arState.modelGroup) return;
+  if (e.touches.length === 2) {
+    const d = Math.hypot(
+      e.touches[0].clientX - e.touches[1].clientX,
+      e.touches[0].clientY - e.touches[1].clientY);
+    arState.touchState.startDist = d;
+    arState.touchState.startScale = arState.modelGroup.scale.x;
+    e.preventDefault();
+  } else if (e.touches.length === 1) {
+    arState.touchState.startAngle = Math.atan2(
+      e.touches[0].clientY - window.innerHeight / 2,
+      e.touches[0].clientX - window.innerWidth / 2
+    );
+    arState.touchState.startRotation = arState.modelGroup.rotation.y;
+    e.preventDefault();
+  }
+}
+
+function onARTouchMove(e) {
+  if (!arState.active || !arState.isPlaced || !arState.modelGroup) return;
+  if (e.touches.length === 2) {
+    const d = Math.hypot(
+      e.touches[0].clientX - e.touches[1].clientX,
+      e.touches[0].clientY - e.touches[1].clientY);
+    if (arState.touchState.startDist > 0) {
+      const scale = arState.touchState.startScale * (d / arState.touchState.startDist);
+      arState.modelGroup.scale.set(scale, scale, scale);
+    }
+    e.preventDefault();
+  } else if (e.touches.length === 1) {
+    const angle = Math.atan2(
+      e.touches[0].clientY - window.innerHeight / 2,
+      e.touches[0].clientX - window.innerWidth / 2
+    );
+    const delta = angle - arState.touchState.startAngle;
+    arState.modelGroup.rotation.y = arState.touchState.startRotation - delta;
+    e.preventDefault();
+  }
+}
+
+function onARTouchEnd(e) {
+  if (!arState.active) return;
+  arState.touchState.startDist = 0;
+}
+
+/* ============================================================
    STATE + UI
    ============================================================ */
 const engine = new Engine();
 const state = {
-  view: '3d', source: 'pinpoint', scanState: 'idle',
+  view: '3d',
+  scanState: 'idle',
   sim: { x:0, y:0, sig:0, freq:0, active:true },
   isAndroid: /Android/i.test(navigator.userAgent),
+  useSimulation: false,   // ★ ИСПРАВЛЕНО: явный флаг вместо отсутствующего source
 };
 
 const UI = {
@@ -962,7 +1304,7 @@ const UI = {
   state: document.getElementById('lbl-state'),
   debug: document.getElementById('lbl-debug'),
   hint: document.getElementById('hint'),
-  srcBtn: document.getElementById('btn-src'),
+  arBtn: document.getElementById('btn-ar'),
   viewBtn: document.getElementById('btn-view'),
   isoBtn: document.getElementById('btn-iso'),
   zero: document.getElementById('btn-zero'),
@@ -1006,11 +1348,12 @@ UI.slVoxel.oninput = (e) => {
 UI.slBase.value = Cfg.BLUR_BASE;
 UI.slVoxel.value = Cfg.BLUR_VOXEL;
 
-UI.srcBtn.onclick = () => {
-  state.source = state.source === 'pinpoint' ? 'sim' : 'pinpoint';
-  UI.srcBtn.textContent = state.source === 'pinpoint' ? 'PIN' : 'SIM';
+UI.arBtn.onclick = () => {
+  if (arState.active) { exitAR(); } else { enterAR(); }
 };
+
 UI.viewBtn.onclick = () => {
+  if (arState.active) return;
   state.view = state.view === '3d' ? '2d' : '3d';
   UI.viewBtn.textContent = state.view === '3d' ? '3D' : '2D';
   canvas2d.style.display = state.view === '2d' ? 'block' : 'none';
@@ -1019,7 +1362,7 @@ UI.viewBtn.onclick = () => {
   if (state.view === '3d' && threeJSAvailable) resize3d();
 };
 UI.isoBtn.onclick = () => {
-  if (!threeJSAvailable) { toast('3D недоступен', 4000); return; }
+  if (!threeJSAvailable || arState.active) return;
   if (state.view === '2d') {
     state.view = '3d'; UI.viewBtn.textContent = '3D';
     canvas2d.style.display='none'; canvas3d.style.display='block';
@@ -1038,6 +1381,7 @@ UI.isoBtn.onclick = () => {
 };
 
 UI.stop.onclick = () => {
+  if (arState.active) return;
   if (state.scanState === 'recording') {
     state.scanState = 'frozen'; UI.stop.textContent = 'ПРОДОЛЖ.'; UI.stop.style.background = '#333';
     autoFitCamera(true);
@@ -1047,6 +1391,7 @@ UI.stop.onclick = () => {
   }
 };
 UI.zero.onclick = () => {
+  if (arState.active) return;
   const ok = imu.reset();
   engine.reset(); state.scanState = 'idle';
   UI.stop.textContent = 'СТОП'; UI.stop.style.background = '';
@@ -1060,8 +1405,30 @@ UI.zero.onclick = () => {
   else showHint('Обнулено. Взмахи = X, наклоны вверх/вниз = Y.', 4000);
 };
 
+document.getElementById('btn-ar-close').onclick = (e) => {
+  e.stopPropagation();
+  exitAR();
+};
+
+document.getElementById('btn-reset-ar').onclick = () => {
+  if (arState.modelGroup) {
+    scene.remove(arState.modelGroup);
+    arState.modelGroup = null;
+    arState.isPlaced = false;
+    arState.anchor = null;
+    if (arState.reticle) arState.reticle.visible = false;
+    if (arState.active) {
+      arHint.textContent = 'Наведите на горизонтальную поверхность';
+      arCrosshair.classList.remove('visible');
+    }
+    toast('AR привязка сброшена');
+  } else {
+    toast('Нет активной AR привязки');
+  }
+};
+
 window.addEventListener('mousemove', (e) => {
-  if (state.source !== 'sim') return;
+  if (!state.useSimulation) return;
   const w = window.innerWidth, h = window.innerHeight;
   state.sim.x = (e.clientX/w - 0.5) * 80;
   state.sim.y = (0.5 - e.clientY/h) * 80;
@@ -1100,7 +1467,8 @@ function tick() {
   if (audio.running) lastAudio = audio.read();
 
   let sig, freq, coilX = 0, coilY = 0;
-  if (state.source === 'pinpoint') {
+  // ★ ИСПРАВЛЕНО: используем useSimulation, а не несуществующий source
+  if (!state.useSimulation) {
     sig = lastAudio.rms; freq = lastAudio.freq;
     [coilX, coilY] = imu.update();
   } else {
@@ -1120,14 +1488,14 @@ function tick() {
     engine._trailDecay();
   }
 
-  UI.sig.textContent = Math.min(100, sig * (state.source === 'pinpoint' ? 500 : 20)).toFixed(0) + ' %';
+  UI.sig.textContent = Math.min(100, sig * (state.useSimulation ? 20 : 500)).toFixed(0) + ' %';
   UI.freq.textContent = freq.toFixed(0) + ' Hz';
   UI.yaw.textContent = 'ψ' + imu.deg(imu.psi) + '°';
   UI.pitch.textContent = 'β' + imu.deg(imu.beta) + '°';
   UI.state.textContent = { idle:'ЖДУ', recording:'ЗАПИСЬ', frozen:'СТОП' }[state.scanState] || state.scanState;
 
   if ((frameCount++ & 3) === 0) {
-    if (state.source === 'pinpoint') {
+    if (!state.useSimulation) {
       if (!imu.hasData) UI.debug.textContent = `НЕТ ДАТЧИКОВ · e:${imu.eventCount}`;
       else if (!imu.q_ref) UI.debug.textContent = `Датчики OK (${imu.eventCount}) · ОБНУЛИТЬ`;
       else UI.debug.textContent = `${imu.magValid?'MAG':'GYR'} X=${coilX.toFixed(1)} Y=${coilY.toFixed(1)} · поле:${engine.scanSize}см | ${renderMode}`;
@@ -1136,13 +1504,15 @@ function tick() {
     }
   }
 
-  if (state.view === '2d') {
-    render2D();
-  } else {
-    draw3D();
-    // Плавный авто-фокус раз в ~0.5 сек
-    if ((frameCount & 15) === 0) {
-      autoFitCamera(false);
+  // Рендер только вне AR (в AR рендерит renderer.setAnimationLoop)
+  if (!arState.active) {
+    if (state.view === '2d') {
+      render2D();
+    } else {
+      draw3D();
+      if ((frameCount & 15) === 0) {
+        autoFitCamera(false);
+      }
     }
   }
 
@@ -1239,16 +1609,19 @@ document.getElementById('btn-export').onclick = () => {
    BOOT
    ============================================================ */
 async function boot() {
+  // 1. Датчики
   try {
     const ok = await imu.requestPermission();
     if (ok) { imu.start(); toast('Датчики активны. ОБНУЛИТЬ над целью.', 4000); }
-    else { toast('Нет разрешения — SIM.', 4000); state.source = 'sim'; UI.srcBtn.textContent = 'SIM'; }
+    else { toast('Нет разрешения на датчики — SIM.', 4000); state.useSimulation = true; }
   } catch (e) {
-    state.source = 'sim'; UI.srcBtn.textContent = 'SIM';
+    state.useSimulation = true;
   }
 
+  // 2. Микрофон
   try { await audio.start(); } catch (e) { toast('Микрофон недоступен.', 4000); }
 
+  // 3. Three.js
   resize2d(); resize3d();
   try {
     if (typeof THREE === 'undefined') throw new Error('Three.js не загружен');
@@ -1269,12 +1642,11 @@ async function boot() {
   requestAnimationFrame(tick);
 
   showHint(
-    'v14.1 · PEAKS/VOXEL:\n' +
-    '1) ОБНУЛ над целью\n' +
-    '2) Взмахи = X, наклоны = Y\n' +
-    '3) VOXEL → 3D-столбики\n' +
-    '4) PEAKS → пики + сетка\n' +
-    '5) Модель прозрачна на 20%',
+    'v15.1 · AR режим:\n' +
+    '1) Отсканируйте цель\n' +
+    '2) Нажмите AR\n' +
+    '3) Наведите на пол и коснитесь\n' +
+    '4) 1 палец — поворот, 2 — масштаб',
     11000
   );
 }
